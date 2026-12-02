@@ -46,3 +46,7 @@ next-env.d.ts
 /file_baru/
 /prisma/schema-new.prisma
 
+
+# Local agent instructions (not shared)
+AGENTS.md
+CLAUDE.md
