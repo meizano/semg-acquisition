@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>semg-acquisition</title>
+<meta name="description" content="Recording system for labelled sEMG of 12 finger-palm gestures: 1000 Hz firmware, Python bridge and web app. Part of the thesis repositories.">
+<style>
+:root { --fg:#1d232b; --muted:#5b6672; --bg:#ffffff; --accent:#1f6feb; --card:#f4f6f8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#58a6ff; --card:#161b22; } }
+:root[data-theme="dark"] { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#58a6ff; --card:#161b22; }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+h1 { margin:0 0 8px; font-size:1.8rem; }
+p.lead { color:var(--muted); margin:0 0 24px; }
+a { color:var(--accent); }
+.card { background:var(--card); border-radius:10px; padding:16px 18px; margin:12px 0; }
+code { font-size:.92em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>semg-acquisition</h1>
+  <p class="lead">Recording system for labelled sEMG of 12 finger-palm gestures: 1000 Hz firmware, Python bridge and web app. Part of the thesis repositories.</p>
+  <div class="card"><strong>Firmware</strong><br>Samples six sEMG channels at 1000 Hz on the XIAO nRF52840 and streams them over USB. The firmware now lives in semg-device.</div>
+  <div class="card"><strong>Python bridge</strong><br>Reads the USB stream, attaches the protocol phase (Preparation, Action, Rest) to each sample, and uploads it.</div>
+  <div class="card"><strong>Web app</strong><br>Guides participants through each session, manages participants, and stores data in PostgreSQL.</div>
+  <h2>Documentation</h2>
+  <ul>
+    <li><a href="PANDUAN_MANUAL_PENGGUNAAN_SISTEM.md">User manual (Bahasa Indonesia)</a></li>
+    <li><a href="SETUP-ON-NEW-PC.md">Setup on a new PC</a></li>
+    <li><a href="USB-RECORDING-GUIDE.md">USB recording guide</a></li>
+  </ul>
+  <p class="lead">Repository: <a href="https://github.com/meizano/semg-acquisition">https://github.com/meizano/semg-acquisition</a></p>
+</main>
+</body>
+</html>
