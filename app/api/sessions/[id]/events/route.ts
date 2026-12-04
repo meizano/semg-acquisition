@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/app/lib/prisma'
-import { exportToCSV, exportToJSON, toWibString } from '@/app/lib/export'
+import { exportToCSV, exportToJSON, toWibString, participantInitials } from '@/app/lib/export'
 import type { ExportData } from '@/app/lib/types'
 
 export async function GET(
@@ -84,7 +84,7 @@ export async function GET(
         r.p4,
         r.p5,
         r.p6,
-        `"${session.participantName || ''}"`,
+        `"${participantInitials(session.participantName)}"`,
         `"${session.participantId || ''}"`,
         `"${session.id}"`,
         `"${session.sessionTime || 'PAGI'}"`,
@@ -98,7 +98,7 @@ export async function GET(
       const exportData: ExportData = {
         sessionId: session.id,
         participantId: session.participantId,
-        participantName: session.participantName || '-',
+        participantName: participantInitials(session.participantName) || '-',
         age: session.age,
         gender: session.gender,
         dominantHand: session.dominantHand,
@@ -142,7 +142,7 @@ export async function GET(
     session: {
       id: session.id,
       participantId: session.participantId,
-      participantName: session.participantName || '-',
+      participantName: participantInitials(session.participantName) || '-',
       age: session.age,
       gender: session.gender,
       dominantHand: session.dominantHand,

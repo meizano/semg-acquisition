@@ -15,6 +15,20 @@ export function toWibString(date: Date | string | null | undefined): string {
   return `${y}-${m}-${day} ${h}:${min}:${s}.${ms}`
 }
 
+/**
+ * Initials of a participant name, for exports: "Ahmad Fauzi" -> "A.F.".
+ * Full names are never written to an export file.
+ */
+export function participantInitials(name: string | null | undefined): string {
+  if (!name) return ''
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+    .map((w) => w.charAt(0).toUpperCase() + '.')
+    .join('')
+}
+
 export function formatGender(gender: string | null | undefined): string {
   if (!gender) return '-'
   const g = gender.trim().toLowerCase()
@@ -78,7 +92,7 @@ export function exportToCSV(data: ExportData): string {
       r.p4,
       r.p5,
       r.p6,
-      `"${data.participantName}"`,
+      `"${participantInitials(data.participantName)}"`,
       `"${data.participantId ?? ''}"`,
       `"${data.sessionId}"`,
       `"${data.sessionTime || 'PAGI'}"`,
@@ -110,7 +124,7 @@ export function exportToCSV(data: ExportData): string {
   const rows = data.events.map((event) => [
     data.sessionId,
     data.participantId ?? '',
-    data.participantName,
+    participantInitials(data.participantName),
     data.age ?? '',
     data.gender ?? '',
     data.dominantHand ?? '',
@@ -133,5 +147,5 @@ export function exportToCSV(data: ExportData): string {
 }
 
 export function exportToJSON(data: ExportData): string {
-  return JSON.stringify(data, null, 2)
+  return JSON.stringify({ ...data, participantName: participantInitials(data.participantName) }, null, 2)
 }
