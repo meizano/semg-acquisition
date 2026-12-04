@@ -10,8 +10,8 @@
 | Part of | Thesis "Machine Learning-Based sEMG Finger-Palm Gesture Classification for One-Handed Mixed Reality Text Input" (Universiti Teknikal Malaysia Melaka) |
 | Languages | TypeScript (Next.js web app), Python 3 (bridge), SQL (PostgreSQL). User interface and some documentation in Bahasa Indonesia. |
 | Repository | https://github.com/raygums/sEMG (branch `test2` at the time of writing; the remote and the branch should be confirmed before registration) |
-| Copyright holder | [Name of copyright holder, to be filled in] |
-| License | [To be decided. No LICENSE file is in the repository yet.] |
+| Copyright holder | Meizano |
+| License | To be provided later. |
 
 ## 2. Functions
 
@@ -34,7 +34,6 @@ The firmware (in `semg-device`) only counts samples. The web app is the only clo
 | `requirements.txt` | Python packages for the bridge |
 | `public/videos/` | Gesture instruction videos |
 | `analysis/` | Analysis scripts (not part of the core system; untracked in the working copy) |
-| `emg_gateway_v2.py` | Legacy Bluetooth (BLE) gateway from the earlier design. Not used by the current Serial flow. Kept in the repository; see section 8. |
 | `setup-windows.bat`, `install-prisma.bat`, `upgrade-node.bat`, `reset-pg-password.ps1` | Windows setup helpers |
 | `docs/` | User manual (Bahasa Indonesia), setup guide, USB recording guide |
 
@@ -75,14 +74,14 @@ The working copy is not clean: `PANDUAN_MEMULAI.md` and `package-lock.json` have
 
 - Recordings made before the 1000 Hz firmware (about 150 Hz, 10-bit ADC, interleaved columns) are not compatible with the current data format.
 - The Python bridge must be the only program using the serial port.
-- `emg_gateway_v2.py` is a legacy BLE gateway. It writes a different payload to the same endpoint as the current bridge, so it must not run at the same time. Confirm it is not used, or remove it.
+- The legacy BLE gateway (`emg_gateway_v2.py`) was removed. It wrote a different payload to the same endpoint as the current bridge.
 - Some API routes and pages may still reference the old `EmgSample` and `GatewayEvent` models. These have not been audited (see `AGENTS.md`).
 - The interface is in Bahasa Indonesia and the operator documentation is partly in Bahasa Indonesia.
 
 ## 9. Authorship and development
 
 - Developed for postgraduate research at Universiti Teknikal Malaysia Melaka with contributions from student developers. AI assistance (Claude, by Anthropic) was used for parts of the code and documentation, as stated in the README.
-- Copyright holder: [Name, to be filled in]. Date of first release: [to be filled in].
+- Copyright holder: Meizano. Date of first release: 2026.
 
 ## 10. Related software
 

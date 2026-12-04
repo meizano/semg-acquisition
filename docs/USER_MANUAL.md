@@ -1,6 +1,6 @@
 # User manual: semg-acquisition
 
-This manual covers setting up the web app and the bridge, recording a session, and checking the recording. Flash the firmware from `semg-device` first; its manual (`docs/USER_MANUAL.md` there) has the steps. Do not use `emg_gateway_v2.py` (legacy BLE).
+This manual covers setting up the web app and the bridge, recording a session, and checking the recording. Flash the firmware from `semg-device` first; its manual (`docs/USER_MANUAL.md` there) has the steps.
 
 Operator documentation in Bahasa Indonesia is in `docs/PANDUAN_MANUAL_PENGGUNAAN_SISTEM.md`, and setup on a new PC is in `docs/SETUP-ON-NEW-PC.md`.
 
