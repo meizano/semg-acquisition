@@ -35,7 +35,6 @@ The firmware (in `semg-device`) only counts samples. The web app is the only clo
 | `emg_bridge.py` | Serial reader, frame parser, phase labelling, uploader, health endpoint |
 | `requirements.txt` | Python packages for the bridge |
 | `public/videos/` | Gesture instruction videos |
-| `analysis/` | Analysis scripts (not part of the core system; untracked in the working copy) |
 | `setup-windows.bat`, `install-prisma.bat`, `upgrade-node.bat`, `reset-pg-password.ps1` | Windows setup helpers |
 | `docs/` | User manual (Bahasa Indonesia), setup guide, USB recording guide |
 
@@ -70,7 +69,7 @@ The firmware is not in this repository. It moved to `semg-device` (`acquisition/
 | Firmware | Compiles (checked in `semg-device`). **Not yet verified on the physical board** (timing, dropped samples, CRC). |
 | Recording a real participant | Not done |
 
-The working copy is not clean: `PANDUAN_MEMULAI.md` and `package-lock.json` have uncommitted changes, and `analysis/` is untracked.
+The working copy is clean. Earlier uncommitted analysis files were moved to a local archive (`archive/semg-acquisition-uncommitted`, with notes).
 
 ## 8. Limitations and known issues
 

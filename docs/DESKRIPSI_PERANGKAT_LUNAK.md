@@ -36,7 +36,6 @@ Firmware (di `semg-device`) hanya menghitung sampel. Aplikasi web adalah satu-sa
 | `emg_bridge.py` | Pembaca serial, pengurai frame, pelabelan fase, pengunggah, titik akhir kesehatan |
 | `requirements.txt` | Paket Python untuk bridge |
 | `public/videos/` | Video instruksi gestur |
-| `analysis/` | Skrip analisis (bukan bagian dari sistem inti; tidak dilacak git di salinan kerja) |
 | `setup-windows.bat`, `install-prisma.bat`, `upgrade-node.bat`, `reset-pg-password.ps1` | Alat bantu pemasangan Windows |
 | `docs/` | Manual pengguna (Bahasa Indonesia), panduan pemasangan, panduan perekaman USB |
 
@@ -71,7 +70,7 @@ Firmware tidak ada di repositori ini. Firmware sudah dipindahkan ke `semg-device
 | Firmware | Terkompilasi (diperiksa di `semg-device`). **Belum diverifikasi pada papan fisik** (waktu, sampel hilang, CRC). |
 | Perekaman partisipan nyata | Belum dilakukan |
 
-Salinan kerja belum bersih: `PANDUAN_MEMULAI.md` dan `package-lock.json` memiliki perubahan yang belum di-commit, dan `analysis/` belum dilacak.
+Salinan kerja sudah bersih. Berkas analisis yang belum di-commit sebelumnya dipindahkan ke arsip lokal (`archive/semg-acquisition-uncommitted`, dengan catatan).
 
 ## 8. Batasan dan masalah yang diketahui
 
