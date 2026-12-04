@@ -1,5 +1,7 @@
 # Software description: semg-acquisition
 
+Bahasa Indonesia: [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md)
+
 ## 1. Identification
 
 | Item | Value |
@@ -53,7 +55,7 @@ The firmware is not in this repository. It moved to `semg-device` (`acquisition/
 
 ## 6. Security and data protection
 
-- A default administrator account (`admin` with password `admin123`) is created on the first visit to the admin panel. **It must be changed before any real use.**
+- A default administrator account (`admin` with password `admin123`) is created on the first visit to the admin panel. The project owner has accepted that this password is shown in the README. **It must still be changed before participant data is entered.**
 - The database connection string and the JWT secret are kept in a local `.env` file, which is not committed.
 - Recordings contain personal data of research participants. They are not stored in the repository.
 
