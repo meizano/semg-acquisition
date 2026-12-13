@@ -48,7 +48,7 @@ from pydantic import BaseModel
 # Konfigurasi -- sesuaikan sebelum menjalankan
 # ============================================
 
-SERIAL_PORT = "COM15"          # ganti sesuai port XIAO nRF52840 Anda
+SERIAL_PORT = "COM19"          # ganti sesuai port XIAO nRF52840 Anda
 SERIAL_BAUDRATE = 2000000      # diabaikan oleh USB CDC, tetap diisi untuk pyserial
 SERIAL_RX_BUFFER_BYTES = 1 << 20   # buffer driver Windows; default 4 KB terlalu kecil untuk 1000 Hz
 NEXTJS_BASE_URL = "http://localhost:3000"
