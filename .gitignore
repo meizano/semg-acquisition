@@ -50,3 +50,8 @@ next-env.d.ts
 # Local agent instructions (not shared)
 AGENTS.md
 CLAUDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+
