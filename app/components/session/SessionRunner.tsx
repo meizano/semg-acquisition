@@ -245,6 +245,7 @@ export default function SessionRunner({
     el.playsInline = true
     el.setAttribute('playsinline', '')
     el.loop = true
+    el.playbackRate = 1.0
   }, [])
 
   useEffect(() => {
@@ -342,6 +343,7 @@ export default function SessionRunner({
     el.playsInline = true
     el.setAttribute('playsinline', '')
     el.loop = true
+    el.playbackRate = 1.0
     if (resetToStart && el.readyState >= 1) {
       try {
         el.currentTime = 0
@@ -404,7 +406,7 @@ export default function SessionRunner({
       timeRemainingRef.current = config.restDuration
       if (timerBigRef.current) timerBigRef.current.textContent = formatTime(config.restDuration)
       if (timerSmallRef.current) timerSmallRef.current.textContent = formatTime(config.restDuration)
-      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.width = '0%'
+      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.transform = 'scaleX(0)'
       phaseStartRef.current = performance.now()
       logEvent('PHASE_REST', currentRep, { phaseDuration: config.restDuration })
       logEvent('REPETITION_END', currentRep)
@@ -449,7 +451,7 @@ export default function SessionRunner({
       timeRemainingRef.current = config.actionDuration
       if (timerBigRef.current) timerBigRef.current.textContent = formatTime(config.actionDuration)
       if (timerSmallRef.current) timerSmallRef.current.textContent = formatTime(config.actionDuration)
-      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.width = '0%'
+      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.transform = 'scaleX(0)'
       phaseStartRef.current = performance.now()
       reportPhaseToBridge('ACTION')
       // Log with current repetition value via ref (safe from stale closure)
@@ -468,6 +470,7 @@ export default function SessionRunner({
     let lastPhase = phase
     let lastRep = repetition
     let lastFrameTime = performance.now()
+    let lastDomUpdate = 0
 
     const tick = () => {
       const now = performance.now()
@@ -487,13 +490,16 @@ export default function SessionRunner({
 
       timeRemainingRef.current = remaining
 
-      // Direct DOM update: silky-smooth 60fps without React re-render thrashing
-      const formatted = formatTime(remaining)
-      if (timerBigRef.current) timerBigRef.current.textContent = formatted
-      if (timerSmallRef.current) timerSmallRef.current.textContent = formatted
-      if (phaseProgressBarRef.current && duration > 0) {
-        const pct = Math.min(100, Math.max(0, ((duration - remaining) / duration) * 100))
-        phaseProgressBarRef.current.style.width = `${pct}%`
+      // Throttled GPU-composited DOM updates (~20 Hz, zero layout thrashing so 60fps video stays buttery smooth)
+      if (now - lastDomUpdate >= 50 || remaining <= 0) {
+        lastDomUpdate = now
+        const formatted = formatTime(remaining)
+        if (timerBigRef.current) timerBigRef.current.textContent = formatted
+        if (timerSmallRef.current) timerSmallRef.current.textContent = formatted
+        if (phaseProgressBarRef.current && duration > 0) {
+          const ratio = Math.min(1, Math.max(0, (duration - remaining) / duration))
+          phaseProgressBarRef.current.style.transform = `scaleX(${ratio})`
+        }
       }
 
       reportPhaseToBridge(lastPhase)
@@ -708,7 +714,7 @@ export default function SessionRunner({
       timeRemainingRef.current = config.preparationDuration
       if (timerBigRef.current) timerBigRef.current.textContent = formatTime(config.preparationDuration)
       if (timerSmallRef.current) timerSmallRef.current.textContent = formatTime(config.preparationDuration)
-      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.width = '0%'
+      if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.transform = 'scaleX(0)'
 
       logEvent('SESSION_START', 1, {
         transport: hwStatusRef.current.transport,
@@ -1391,13 +1397,13 @@ export default function SessionRunner({
 
           {/* Center Column: Video + Info Row + Progress Bars (enlarged on large displays) */}
           <div className="w-full max-w-4xl mx-auto flex flex-col items-center">
-            {/* Single Always-Visible Media Player (locked fixed height per breakpoint, zero resolution jumping) */}
+            {/* Single Always-Visible Media Player (locked fixed height per breakpoint, GPU-composited, zero heavy blur shadows) */}
             <div
-              className="w-full rounded-2xl overflow-hidden transition-colors duration-500 relative shrink-0 h-[clamp(240px,36vh,360px)] lg:h-[clamp(330px,50vh,520px)]"
+              className="w-full rounded-2xl overflow-hidden transition-colors duration-300 relative shrink-0 h-[clamp(240px,36vh,360px)] lg:h-[clamp(330px,50vh,520px)]"
               style={{
-                border: `2px solid ${phaseStyle.border}`,
-                boxShadow: phaseStyle.glow,
+                border: `3px solid ${phaseStyle.border}`,
                 background: '#000',
+                contain: 'layout paint',
               }}
             >
           {(() => {
@@ -1427,6 +1433,7 @@ export default function SessionRunner({
                   key="runner-persistent-video"
                   ref={attachVideoRef}
                   className="w-full h-full object-contain bg-black"
+                  style={{ transform: 'translateZ(0)', willChange: 'transform' }}
                   autoPlay
                   loop
                   muted
@@ -1530,7 +1537,7 @@ export default function SessionRunner({
               <div className="text-right shrink-0">
                 <p
                   ref={timerBigRef}
-                  className="text-5xl lg:text-6xl font-mono font-black tracking-tight text-white drop-shadow-md"
+                  className="text-5xl lg:text-6xl font-mono tabular-nums font-black tracking-tight text-white drop-shadow-md"
                 >
                   {formatTime(timeRemainingRef.current)}
                 </p>
@@ -1551,7 +1558,10 @@ export default function SessionRunner({
                     ref={phaseProgressBarRef}
                     className="progress-bar-fill"
                     style={{
-                      width: `${initialPhaseProgress}%`,
+                      width: '100%',
+                      transform: `scaleX(${Math.min(1, Math.max(0, initialPhaseProgress / 100))})`,
+                      transformOrigin: 'left center',
+                      willChange: 'transform',
                       background: `linear-gradient(90deg, ${phaseStyle.text}, ${phaseStyle.border})`,
                     }}
                   />

@@ -257,26 +257,51 @@ export default function LiveSignalPlot({
     }
 
     poll()
-    const timer = setInterval(poll, 80)
+    const pollMs = mode === 'full' ? 80 : 160
+    const timer = setInterval(poll, pollMs)
     return () => {
       alive = false
       clearInterval(timer)
     }
-  }, [])
+  }, [mode])
 
-  // 60fps canvas rendering loop
+  // Throttled canvas rendering loop with ResizeObserver (zero forced layout reflows!)
   useEffect(() => {
     if (collapsed) return
     let rafId = 0
+    let lastDrawTs = 0
+    const minFrameMs = mode === 'sidebar' ? 66 : mode === 'compact' ? 50 : 33 // ~15 / 20 / 30 fps
+    const size = { W: 0, H: 0 }
 
-    const draw = () => {
+    const cvEl = canvasRef.current
+    if (cvEl) {
+      size.W = cvEl.clientWidth
+      size.H = cvEl.clientHeight
+    }
+    const ro =
+      typeof ResizeObserver !== 'undefined' && cvEl
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0]
+            if (entry) {
+              size.W = entry.contentRect.width
+              size.H = entry.contentRect.height
+            }
+          })
+        : null
+    if (ro && cvEl) ro.observe(cvEl)
+
+    const draw = (ts: number) => {
+      rafId = requestAnimationFrame(draw)
+      if (ts - lastDrawTs < minFrameMs) return
+      lastDrawTs = ts
+
       const cv = canvasRef.current
       if (cv) {
         const ctx = cv.getContext('2d')
         if (ctx) {
-          const dpr = window.devicePixelRatio || 1
-          const W = cv.clientWidth
-          const H = cv.clientHeight
+          const dpr = mode === 'sidebar' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+          const W = size.W || cv.clientWidth
+          const H = size.H || cv.clientHeight
           if (W > 0 && H > 0) {
             const targetW = Math.round(W * dpr)
             const targetH = Math.round(H * dpr)
@@ -423,11 +448,13 @@ export default function LiveSignalPlot({
           }
         }
       }
-      rafId = requestAnimationFrame(draw)
     }
 
     rafId = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(rafId)
+    return () => {
+      cancelAnimationFrame(rafId)
+      ro?.disconnect()
+    }
   }, [collapsed, mode])
 
   const toggleChannel = (idx: number) => {
