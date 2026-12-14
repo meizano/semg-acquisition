@@ -1,7 +1,12 @@
 @echo off
 setlocal
 
-echo Stopping sEMG Hardware Bridge (:8000) and Web App (:3000)...
+set "http_proxy="
+set "https_proxy="
+set "HTTP_PROXY="
+set "HTTPS_PROXY="
+
+echo Stopping sEMG Hardware Bridge [Port 8000] and Web App [Port 3000]...
 
 REM Gracefully ask emg_bridge.py to shut down first (if running)
 powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'http://127.0.0.1:8000/control/shutdown' -TimeoutSec 2 | Out-Null; Write-Host '[OK] Bridge shutdown signal sent.' } catch {}"
