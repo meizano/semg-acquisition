@@ -125,16 +125,19 @@ Core *Seeed nRF52 mbed-enabled Boards* juga bisa dipakai, tetapi core non-mbed l
    cd semg-acquisition
    npm install
    ```
-4. Buat file bernama `.env` di folder utama proyek (file ini diabaikan oleh git):
+4. Salin `.env.example` menjadi `.env` (`.env` diabaikan oleh git) lalu isi kata sandi PostgreSQL dan `JWT_SECRET`:
+   ```bash
+   cp .env.example .env
+   ```
    ```env
    DATABASE_URL="postgresql://postgres:<kata-sandi-anda>@localhost:5432/emg_db"
    JWT_SECRET="<string acak yang panjang>"
    ```
-5. Buat tabel dan Prisma client:
+5. Buat tabel, generate Prisma client, dan isi data awal default (admin default, konfigurasi aktif, dan 12 gesture):
    ```bash
-   npx prisma db push
-   npx prisma generate
+   npm run db:setup
    ```
+   *(Perintah ini menjalankan `prisma db push && prisma generate && node prisma/seed.mjs`. Jika ingin menerapkan struktur tabel SQL langsung lewat PostgreSQL, tersedia juga `prisma/schema.sql` via `psql -U postgres -d emg_db -f prisma/schema.sql`, lalu jalankan `npx prisma generate` dan `npm run db:seed`.)*
 
 > Gunakan `prisma db push`, bukan `prisma migrate dev`. File di `prisma/migrations/` lebih lama daripada `schema.prisma`. Jangan pernah menjalankan `prisma migrate reset` pada database yang berisi rekaman: perintah itu menghapus semua tabel.
 

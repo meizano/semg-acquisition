@@ -58,7 +58,10 @@ firmware/emg_1khz/
 emg_bridge.py         serial reader, phase labelling, uploader, /health
 requirements.txt      Python packages for the bridge
 app/                  Next.js 16 app (admin panel, session runner, API routes)
-prisma/schema.prisma  database schema
+prisma/schema.prisma  Prisma database schema (source of truth)
+prisma/schema.sql     standalone PostgreSQL DDL (generated from schema.prisma)
+prisma/seed.mjs       idempotent seed script (admin, default config, 12 gestures)
+.env.example          environment variable template
 public/videos/        gesture instruction videos
 AGENTS.md             design decisions and conventions (Indonesian)
 docs/                 user manual and screenshots (Indonesian)
@@ -145,16 +148,19 @@ Set it back to 1 and upload again before using the bridge.
    cd <repository folder>
    npm install
    ```
-4. Create a file named `.env` in the project root (it is git-ignored):
+4. Copy `.env.example` to `.env` (`.env` is git-ignored) and set your PostgreSQL password and JWT secret:
+   ```bash
+   cp .env.example .env
+   ```
    ```env
    DATABASE_URL="postgresql://postgres:<your-password>@localhost:5432/emg_db"
    JWT_SECRET="<a long random string>"
    ```
-5. Create the tables and the Prisma client:
+5. Create the tables, generate the Prisma client, and seed defaults (default admin, active config, and 12 gestures):
    ```bash
-   npx prisma db push
-   npx prisma generate
+   npm run db:setup
    ```
+   *(This runs `prisma db push && prisma generate && node prisma/seed.mjs`. If you prefer applying the raw SQL schema directly with PostgreSQL, you can also run `psql -U postgres -d emg_db -f prisma/schema.sql`, then `npx prisma generate` and `npm run db:seed`.)*
 
 > Use `prisma db push`, not `prisma migrate dev`. The files in `prisma/migrations/`
 > are older than `schema.prisma`. Never run `prisma migrate reset` on a database that
