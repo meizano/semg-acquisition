@@ -425,9 +425,10 @@ export async function POST(req: NextRequest) {
       importedSessions += 1
     }
 
-    // Invalidate cached SessionHistory counts
-    const g = globalThis as unknown as { __semgSessionCountsCache?: unknown }
+    // Invalidate cached SessionHistory & Dataset counts
+    const g = globalThis as unknown as { __semgSessionCountsCache?: unknown; __semgDatasetRatesCache?: unknown }
     g.__semgSessionCountsCache = undefined
+    g.__semgDatasetRatesCache = undefined
 
     return NextResponse.json({
       ok: true,

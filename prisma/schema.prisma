@@ -81,6 +81,11 @@ model Session {
   createdAt       DateTime      @default(now())
   events          EventLog[]
   emgRecords      EmgRecord[]
+
+  @@index([participantId])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([gestureId])
 }
 
 model EventLog {
@@ -92,6 +97,8 @@ model EventLog {
   timestamp        DateTime @default(now())
   clientTimestamp  BigInt
   metadata         Json?
+
+  @@index([sessionId, eventType])
 }
 
 // ============================================

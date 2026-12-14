@@ -9,10 +9,21 @@ export default async function AdminDashboard() {
   await ensureAdmin()
   const { t, locale, getGestureLabel } = await getServerI18n()
 
-  // Ensure default config exists
-  const configCount = await prisma.sessionConfig.count()
-  if (configCount === 0) {
-    await prisma.sessionConfig.create({
+  let [gestureCount, sessionCount, completedCount, activeConfig, recentSessions] = await Promise.all([
+    prisma.gesture.count(),
+    prisma.session.count(),
+    prisma.session.count({ where: { status: 'completed' } }),
+    prisma.sessionConfig.findFirst({ where: { isActive: true } }),
+    prisma.session.findMany({
+      take: 5,
+      orderBy: { createdAt: 'desc' },
+      include: { gesture: true, _count: { select: { events: true } } },
+    }),
+  ])
+
+  // Ensure default config exists only if none is active
+  if (!activeConfig && (await prisma.sessionConfig.count()) === 0) {
+    activeConfig = await prisma.sessionConfig.create({
       data: {
         name: 'Default',
         preparationDuration: 3,
@@ -23,19 +34,6 @@ export default async function AdminDashboard() {
       },
     })
   }
-
-  const [gestureCount, sessionCount, completedCount, activeConfig] = await Promise.all([
-    prisma.gesture.count(),
-    prisma.session.count(),
-    prisma.session.count({ where: { status: 'completed' } }),
-    prisma.sessionConfig.findFirst({ where: { isActive: true } }),
-  ])
-
-  const recentSessions = await prisma.session.findMany({
-    take: 5,
-    orderBy: { createdAt: 'desc' },
-    include: { gesture: true, _count: { select: { events: true } } },
-  })
 
   const stats = [
     {

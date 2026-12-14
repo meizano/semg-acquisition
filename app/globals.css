@@ -252,22 +252,20 @@ body {
 }
 
 /* ============================================
-   GLASSMORPHISM CARDS
+   SURFACE CARDS (Crisp, GPU-light — avoids expensive per-card backdrop-blur)
    ============================================ */
 
 .glass-card {
-  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
   border: 1px solid var(--border-default);
   border-radius: 16px;
-  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .glass-card:hover {
-  background: color-mix(in srgb, var(--bg-surface-hover) 90%, transparent);
+  background: var(--bg-surface-hover);
   border-color: color-mix(in srgb, var(--color-accent) 45%, var(--border-default));
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 
 /* ============================================

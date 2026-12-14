@@ -28,6 +28,13 @@ const SETTINGS_PATH = path.join(process.cwd(), 'settings.json')
 const GESTURE_LABELS_PATH = path.join(process.cwd(), 'gesture-labels.json')
 const PREFERRED_ORDER = ['en', 'ms', 'id']
 
+// Lightweight in-memory caches (3 s TTL for lang/ auto-discovery, immediate invalidation on write)
+// Eliminates synchronous disk reads & JSON parsing of 3×668-key dictionaries on every SSR request.
+let langCache: { data: { languages: LanguageInfo[]; dictionaries: Record<string, Dictionary> }; checkedAt: number } | null = null
+let settingsCache: { data: AppSettings; checkedAt: number } | null = null
+let gestureLabelsCache: { data: GestureLabelsMap; checkedAt: number } | null = null
+const FILE_CACHE_TTL_MS = 3_000
+
 export interface AppSettings extends ThemeSettings {
   language: string
   restMediaUrl: string | null
@@ -49,6 +56,9 @@ export function discoverLanguages(): {
   languages: LanguageInfo[]
   dictionaries: Record<string, Dictionary>
 } {
+  if (langCache && Date.now() - langCache.checkedAt < FILE_CACHE_TTL_MS) {
+    return langCache.data
+  }
   const languages: LanguageInfo[] = []
   const dictionaries: Record<string, Dictionary> = {}
 
@@ -92,10 +102,15 @@ export function discoverLanguages(): {
     return a.code.localeCompare(b.code)
   })
 
-  return { languages, dictionaries }
+  const result = { languages, dictionaries }
+  langCache = { data: result, checkedAt: Date.now() }
+  return result
 }
 
 export function readAppSettings(): AppSettings {
+  if (settingsCache && Date.now() - settingsCache.checkedAt < FILE_CACHE_TTL_MS) {
+    return settingsCache.data
+  }
   const defaults: AppSettings = {
     language: 'id',
     restMediaUrl: DEFAULT_REST_MEDIA_URL,
@@ -110,7 +125,7 @@ export function readAppSettings(): AppSettings {
           : typeof parsed.restMediaUrl === 'string' && isSafeMediaUrl(parsed.restMediaUrl)
           ? parsed.restMediaUrl
           : defaults.restMediaUrl
-      return {
+      const parsedSettings: AppSettings = {
         language:
           typeof parsed.language === 'string' && isSafeLangCode(parsed.language)
             ? parsed.language
@@ -127,10 +142,13 @@ export function readAppSettings(): AppSettings {
         darkPlots:
           typeof parsed.darkPlots === 'boolean' ? parsed.darkPlots : defaults.darkPlots,
       }
+      settingsCache = { data: parsedSettings, checkedAt: Date.now() }
+      return parsedSettings
     }
   } catch {
     // fallback below
   }
+  settingsCache = { data: defaults, checkedAt: Date.now() }
   return defaults
 }
 
@@ -157,6 +175,7 @@ export function writeAppSettings(patch: Partial<AppSettings>): AppSettings {
   }
   const payload = JSON.stringify(merged, null, 2) + '\n'
   fs.writeFileSync(SETTINGS_PATH, payload, 'utf-8')
+  settingsCache = { data: merged, checkedAt: Date.now() }
   return merged
 }
 
@@ -193,8 +212,14 @@ export async function getServerTheme(): Promise<ThemeSettings> {
 }
 
 export function readGestureLabels(): GestureLabelsMap {
+  if (gestureLabelsCache && Date.now() - gestureLabelsCache.checkedAt < FILE_CACHE_TTL_MS) {
+    return gestureLabelsCache.data
+  }
   try {
-    if (!fs.existsSync(GESTURE_LABELS_PATH)) return {}
+    if (!fs.existsSync(GESTURE_LABELS_PATH)) {
+      gestureLabelsCache = { data: {}, checkedAt: Date.now() }
+      return {}
+    }
     const parsed = JSON.parse(fs.readFileSync(GESTURE_LABELS_PATH, 'utf-8'))
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out: GestureLabelsMap = {}
@@ -208,6 +233,7 @@ export function readGestureLabels(): GestureLabelsMap {
       }
       if (Object.keys(clean).length > 0) out[gName] = clean
     }
+    gestureLabelsCache = { data: out, checkedAt: Date.now() }
     return out
   } catch {
     return {}
@@ -217,6 +243,7 @@ export function readGestureLabels(): GestureLabelsMap {
 export function writeGestureLabels(map: GestureLabelsMap): void {
   const payload = JSON.stringify(map, null, 2) + '\n'
   fs.writeFileSync(GESTURE_LABELS_PATH, payload, 'utf-8')
+  gestureLabelsCache = { data: map, checkedAt: Date.now() }
 }
 
 export function saveGestureLabelsFor(

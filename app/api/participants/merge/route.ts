@@ -77,8 +77,9 @@ export async function POST(req: NextRequest) {
       data: updateData,
     })
 
-    const g = globalThis as unknown as { __semgSessionCountsCache?: unknown }
+    const g = globalThis as unknown as { __semgSessionCountsCache?: unknown; __semgDatasetRatesCache?: unknown }
     g.__semgSessionCountsCache = undefined
+    g.__semgDatasetRatesCache = undefined
 
     return NextResponse.json({
       ok: true,

@@ -68,62 +68,89 @@ export async function GET(
   const url = new URL(req.url)
   const startMsParam = url.searchParams.get('startMs')
   const endMsParam = url.searchParams.get('endMs')
-  const maxPointsRaw = Number(url.searchParams.get('maxPoints')) || 2000
-  const maxPoints = Math.max(200, Math.min(4000, Math.floor(maxPointsRaw)))
+  const maxPointsRaw = Number(url.searchParams.get('maxPoints')) || 1200
+  const maxPoints = Math.max(200, Math.min(3000, Math.floor(maxPointsRaw)))
 
   try {
-    const session = await prisma.session.findUnique({
-      where: { id: sessionId },
-      select: {
-        id: true,
-        status: true,
-        participantId: true,
-        participantName: true,
-        startedAt: true,
-        completedAt: true,
-        createdAt: true,
-        gesture: { select: { name: true, label: true, orderIndex: true } },
-        config: {
-          select: {
-            preparationDuration: true,
-            actionDuration: true,
-            restDuration: true,
-            repetitionCount: true,
+    const [session, summaryRows, segmentRows] = await Promise.all([
+      prisma.session.findUnique({
+        where: { id: sessionId },
+        select: {
+          id: true,
+          status: true,
+          participantId: true,
+          participantName: true,
+          startedAt: true,
+          completedAt: true,
+          createdAt: true,
+          gesture: { select: { name: true, label: true, orderIndex: true } },
+          config: {
+            select: {
+              preparationDuration: true,
+              actionDuration: true,
+              restDuration: true,
+              repetitionCount: true,
+            },
           },
         },
-      },
-    })
+      }),
+      prisma.$queryRaw<SummaryRow[]>`
+        SELECT
+          COUNT(*)::int AS total,
+          MIN("sampleIndex")::int AS idx_min,
+          MAX("sampleIndex")::int AS idx_max,
+          MIN("elapsedMs")::int AS ms_min,
+          MAX("elapsedMs")::int AS ms_max,
+          COUNT(*) FILTER (WHERE phase = 'PREPARATION')::int AS prep_count,
+          COUNT(*) FILTER (WHERE phase = 'ACTION')::int AS action_count,
+          COUNT(*) FILTER (WHERE phase = 'REST')::int AS rest_count,
+          COUNT(*) FILTER (WHERE "isTransition")::int AS transition_count,
+          MIN(r1)::double precision AS r1_min, AVG(r1)::double precision AS r1_avg, MAX(r1)::double precision AS r1_max,
+          MIN(r2)::double precision AS r2_min, AVG(r2)::double precision AS r2_avg, MAX(r2)::double precision AS r2_max,
+          MIN(r3)::double precision AS r3_min, AVG(r3)::double precision AS r3_avg, MAX(r3)::double precision AS r3_max,
+          MIN(r4)::double precision AS r4_min, AVG(r4)::double precision AS r4_avg, MAX(r4)::double precision AS r4_max,
+          MIN(r5)::double precision AS r5_min, AVG(r5)::double precision AS r5_avg, MAX(r5)::double precision AS r5_max,
+          MIN(r6)::double precision AS r6_min, AVG(r6)::double precision AS r6_avg, MAX(r6)::double precision AS r6_max,
+          AVG(p1)::double precision AS p1_avg, MAX(p1)::double precision AS p1_max,
+          AVG(p2)::double precision AS p2_avg, MAX(p2)::double precision AS p2_max,
+          AVG(p3)::double precision AS p3_avg, MAX(p3)::double precision AS p3_max,
+          AVG(p4)::double precision AS p4_avg, MAX(p4)::double precision AS p4_max,
+          AVG(p5)::double precision AS p5_avg, MAX(p5)::double precision AS p5_max,
+          AVG(p6)::double precision AS p6_avg, MAX(p6)::double precision AS p6_max
+        FROM "EmgRecord"
+        WHERE "sessionId" = ${sessionId}
+      `,
+      prisma.$queryRaw<PhaseSegmentRow[]>`
+        WITH ordered AS (
+          SELECT
+            "sampleIndex",
+            "elapsedMs",
+            phase,
+            CASE WHEN LAG(phase) OVER (ORDER BY "sampleIndex") IS DISTINCT FROM phase THEN 1 ELSE 0 END AS is_new
+          FROM "EmgRecord"
+          WHERE "sessionId" = ${sessionId}
+        ),
+        grouped AS (
+          SELECT
+            "elapsedMs",
+            phase,
+            SUM(is_new) OVER (ORDER BY "sampleIndex") AS grp
+          FROM ordered
+        )
+        SELECT
+          phase,
+          MIN("elapsedMs")::int AS start_ms,
+          MAX("elapsedMs")::int AS end_ms,
+          COUNT(*)::int AS sample_count
+        FROM grouped
+        GROUP BY grp, phase
+        ORDER BY start_ms ASC
+      `,
+    ])
 
     if (!session) {
       return NextResponse.json({ error: `Sesi ${sessionId} tidak ditemukan` }, { status: 404 })
     }
-
-    const summaryRows = await prisma.$queryRaw<SummaryRow[]>`
-      SELECT
-        COUNT(*)::int AS total,
-        MIN("sampleIndex")::int AS idx_min,
-        MAX("sampleIndex")::int AS idx_max,
-        MIN("elapsedMs")::int AS ms_min,
-        MAX("elapsedMs")::int AS ms_max,
-        COUNT(*) FILTER (WHERE phase = 'PREPARATION')::int AS prep_count,
-        COUNT(*) FILTER (WHERE phase = 'ACTION')::int AS action_count,
-        COUNT(*) FILTER (WHERE phase = 'REST')::int AS rest_count,
-        COUNT(*) FILTER (WHERE "isTransition")::int AS transition_count,
-        MIN(r1)::double precision AS r1_min, AVG(r1)::double precision AS r1_avg, MAX(r1)::double precision AS r1_max,
-        MIN(r2)::double precision AS r2_min, AVG(r2)::double precision AS r2_avg, MAX(r2)::double precision AS r2_max,
-        MIN(r3)::double precision AS r3_min, AVG(r3)::double precision AS r3_avg, MAX(r3)::double precision AS r3_max,
-        MIN(r4)::double precision AS r4_min, AVG(r4)::double precision AS r4_avg, MAX(r4)::double precision AS r4_max,
-        MIN(r5)::double precision AS r5_min, AVG(r5)::double precision AS r5_avg, MAX(r5)::double precision AS r5_max,
-        MIN(r6)::double precision AS r6_min, AVG(r6)::double precision AS r6_avg, MAX(r6)::double precision AS r6_max,
-        AVG(p1)::double precision AS p1_avg, MAX(p1)::double precision AS p1_max,
-        AVG(p2)::double precision AS p2_avg, MAX(p2)::double precision AS p2_max,
-        AVG(p3)::double precision AS p3_avg, MAX(p3)::double precision AS p3_max,
-        AVG(p4)::double precision AS p4_avg, MAX(p4)::double precision AS p4_max,
-        AVG(p5)::double precision AS p5_avg, MAX(p5)::double precision AS p5_max,
-        AVG(p6)::double precision AS p6_avg, MAX(p6)::double precision AS p6_max
-      FROM "EmgRecord"
-      WHERE "sessionId" = ${sessionId}
-    `
 
     const s = summaryRows[0]
     const totalSamples = s?.total ?? 0
@@ -171,47 +198,23 @@ export async function GET(
       })
     }
 
-    // Phase timeline segments across the entire recording
-    const segmentRows = await prisma.$queryRaw<PhaseSegmentRow[]>`
-      WITH ordered AS (
-        SELECT
-          "sampleIndex",
-          "elapsedMs",
-          phase,
-          CASE WHEN LAG(phase) OVER (ORDER BY "sampleIndex") IS DISTINCT FROM phase THEN 1 ELSE 0 END AS is_new
-        FROM "EmgRecord"
-        WHERE "sessionId" = ${sessionId}
-      ),
-      grouped AS (
-        SELECT
-          "elapsedMs",
-          phase,
-          SUM(is_new) OVER (ORDER BY "sampleIndex") AS grp
-        FROM ordered
-      )
-      SELECT
-        phase,
-        MIN("elapsedMs")::int AS start_ms,
-        MAX("elapsedMs")::int AS end_ms,
-        COUNT(*)::int AS sample_count
-      FROM grouped
-      GROUP BY grp, phase
-      ORDER BY start_ms ASC
-    `
-
+    const isFullWindow = startMsParam === null && endMsParam === null
     const winStart = startMsParam !== null ? Math.max(msMin, Math.floor(Number(startMsParam))) : msMin
     const winEnd = endMsParam !== null ? Math.min(msMax, Math.ceil(Number(endMsParam))) : msMax
     const effectiveEnd = Math.max(winStart, winEnd)
 
-    // Count samples inside requested window
-    const countRows = await prisma.$queryRaw<{ n: number }[]>`
-      SELECT COUNT(*)::int AS n
-      FROM "EmgRecord"
-      WHERE "sessionId" = ${sessionId}
-        AND "elapsedMs" >= ${winStart}
-        AND "elapsedMs" <= ${effectiveEnd}
-    `
-    const totalInWindow = countRows[0]?.n ?? 0
+    // Skip redundant count query when viewing the full session
+    let totalInWindow = totalSamples
+    if (!isFullWindow) {
+      const countRows = await prisma.$queryRaw<{ n: number }[]>`
+        SELECT COUNT(*)::int AS n
+        FROM "EmgRecord"
+        WHERE "sessionId" = ${sessionId}
+          AND "elapsedMs" >= ${winStart}
+          AND "elapsedMs" <= ${effectiveEnd}
+      `
+      totalInWindow = countRows[0]?.n ?? 0
+    }
 
     let points: Array<{
       tMs: number
@@ -284,16 +287,17 @@ export async function GET(
         GROUP BY FLOOR((("elapsedMs" - ${winStart})::double precision / ${span}::double precision) * ${maxPoints})
         ORDER BY t_ms ASC
       `
+      const r1d = (v: number) => Math.round(v * 10) / 10
       points = buckets.map((b) => ({
         tMs: b.t_ms,
         phase: b.phase,
         isTransition: !!b.has_transition,
-        rMin: [b.r1_min, b.r2_min, b.r3_min, b.r4_min, b.r5_min, b.r6_min],
-        rAvg: [b.r1_avg, b.r2_avg, b.r3_avg, b.r4_avg, b.r5_avg, b.r6_avg],
-        rMax: [b.r1_max, b.r2_max, b.r3_max, b.r4_max, b.r5_max, b.r6_max],
-        pMin: [b.p1_min, b.p2_min, b.p3_min, b.p4_min, b.p5_min, b.p6_min],
-        pAvg: [b.p1_avg, b.p2_avg, b.p3_avg, b.p4_avg, b.p5_avg, b.p6_avg],
-        pMax: [b.p1_max, b.p2_max, b.p3_max, b.p4_max, b.p5_max, b.p6_max],
+        rMin: [Math.round(b.r1_min), Math.round(b.r2_min), Math.round(b.r3_min), Math.round(b.r4_min), Math.round(b.r5_min), Math.round(b.r6_min)],
+        rAvg: [r1d(b.r1_avg), r1d(b.r2_avg), r1d(b.r3_avg), r1d(b.r4_avg), r1d(b.r5_avg), r1d(b.r6_avg)],
+        rMax: [Math.round(b.r1_max), Math.round(b.r2_max), Math.round(b.r3_max), Math.round(b.r4_max), Math.round(b.r5_max), Math.round(b.r6_max)],
+        pMin: [r1d(b.p1_min), r1d(b.p2_min), r1d(b.p3_min), r1d(b.p4_min), r1d(b.p5_min), r1d(b.p6_min)],
+        pAvg: [r1d(b.p1_avg), r1d(b.p2_avg), r1d(b.p3_avg), r1d(b.p4_avg), r1d(b.p5_avg), r1d(b.p6_avg)],
+        pMax: [r1d(b.p1_max), r1d(b.p2_max), r1d(b.p3_max), r1d(b.p4_max), r1d(b.p5_max), r1d(b.p6_max)],
       }))
     }
 
