@@ -73,6 +73,17 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(2, '0')}`
 }
 
+function toStreamableMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  if (url.startsWith('/videos/')) {
+    const file = url.slice('/videos/'.length)
+    if (file && !file.includes('/') && !file.includes('..')) {
+      return `/api/media/${file}`
+    }
+  }
+  return url
+}
+
 export default function SessionRunner({
   session,
   restMediaUrl = DEFAULT_REST_MEDIA_URL,
@@ -83,8 +94,10 @@ export default function SessionRunner({
   const { t, getGestureLabel } = useI18n()
   const { config, gesture } = session
   const displayGestureLabel = getGestureLabel(gesture.name, gesture.label)
-  const gestureIsImage = isImageMediaUrl(gesture.videoUrl)
-  const restIsImage = isImageMediaUrl(restMediaUrl)
+  const gestureMediaUrl = toStreamableMediaUrl(gesture.videoUrl)
+  const normalizedRestMediaUrl = toStreamableMediaUrl(restMediaUrl)
+  const gestureIsImage = isImageMediaUrl(gestureMediaUrl)
+  const restIsImage = isImageMediaUrl(normalizedRestMediaUrl)
 
   // ── Core session state ─────────────────────────────────────────────────────
   const [phase, setPhase] = useState<PhaseType>('PREPARATION')
@@ -169,8 +182,8 @@ export default function SessionRunner({
     let rObjUrl: string | null = null
     const ctrl = new AbortController()
 
-    if (gesture.videoUrl && !gestureIsImage) {
-      fetch(gesture.videoUrl, { signal: ctrl.signal })
+    if (gestureMediaUrl && !gestureIsImage) {
+      fetch(gestureMediaUrl, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.blob() : null))
         .then((blob) => {
           if (cancelled || !blob) return
@@ -180,8 +193,8 @@ export default function SessionRunner({
         .catch(() => {})
     }
 
-    if (restMediaUrl && !restIsImage) {
-      fetch(restMediaUrl, { signal: ctrl.signal })
+    if (normalizedRestMediaUrl && !restIsImage) {
+      fetch(normalizedRestMediaUrl, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.blob() : null))
         .then((blob) => {
           if (cancelled || !blob) return
@@ -197,14 +210,16 @@ export default function SessionRunner({
       if (gObjUrl) URL.revokeObjectURL(gObjUrl)
       if (rObjUrl) URL.revokeObjectURL(rObjUrl)
     }
-  }, [gesture.videoUrl, gestureIsImage, restMediaUrl, restIsImage])
+  }, [gesture.videoUrl, gestureMediaUrl, gestureIsImage, normalizedRestMediaUrl, restIsImage])
 
   // ── Refs ───────────────────────────────────────────────────────────────────
   const eventsRef = useRef<SessionEvent[]>([])
   const startTimeRef = useRef<number>(0)
   const phaseStartRef = useRef<number>(0)
   const rafRef = useRef<number>(0)
-  const videoRef = useRef<HTMLVideoElement>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const loadedMediaRoleRef = useRef<'gesture' | 'rest' | null>(null)
+  const loadedMediaSrcRef = useRef<string | null>(null)
   const [relaxVideoError, setRelaxVideoError] = useState(false)
   const [videoPlayBlocked, setVideoPlayBlocked] = useState(false)
   const sessionStartedRef = useRef(false) // prevent double-start on re-render
@@ -214,6 +229,23 @@ export default function SessionRunner({
   const startedAtRef = useRef<string | null>(session.startedAt ?? null)
   const lastReportedPhaseRef = useRef<PhaseType | null>(null)
   const lastPhaseReportTimeRef = useRef(0)
+
+  // Ref callback synchronously sets DOM `muted` & `playsinline` attributes before
+  // Chromium evaluates autoplay policy (fixes React's known `<video muted>` omission).
+  const attachVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el
+    if (!el) {
+      loadedMediaRoleRef.current = null
+      loadedMediaSrcRef.current = null
+      return
+    }
+    el.defaultMuted = true
+    el.muted = true
+    el.setAttribute('muted', '')
+    el.playsInline = true
+    el.setAttribute('playsinline', '')
+    el.loop = true
+  }, [])
 
   useEffect(() => {
     phaseRef.current = phase
@@ -306,14 +338,19 @@ export default function SessionRunner({
     if (!el) return
     el.defaultMuted = true
     el.muted = true
+    el.setAttribute('muted', '')
     el.playsInline = true
+    el.setAttribute('playsinline', '')
     el.loop = true
-    if (resetToStart && el.readyState >= 2) {
+    if (resetToStart && el.readyState >= 1) {
       try {
         el.currentTime = 0
       } catch {
         // ignore seek error while still buffering
       }
+    }
+    if (el.readyState === 0 && el.networkState === 0 && el.src) {
+      el.load()
     }
     const p = el.play()
     if (p && typeof p.then === 'function') {
@@ -687,34 +724,103 @@ export default function SessionRunner({
     return () => clearTimeout(timer)
   }, [startCountdown, config.preparationDuration, logEvent, notifyBridgeSessionStart, reportPhaseToBridge])
 
-  // ── Single always-visible video playback controller + watchdog ─────────────
-  // Because the active <video> reads from an in-RAM blob: URL and is never
-  // hidden at opacity: 0, Chrome decodes & plays immediately on Rep 1 frame 1.
+  // ── Persistent single-<video> source & playback controller + watchdog ──────
+  // Keeps ONE <video> DOM node across PREPARATION -> ACTION -> REST -> ACTION
+  // (never remounting on phase/rep changes or when blob preloads complete mid-phase).
   useEffect(() => {
     if (screenState !== 'running') return
 
     const el = videoRef.current
-    if (isPaused || phaseCountdown !== null) {
-      el?.pause()
+    const isRest = phase === 'REST'
+    const activeIsImage = isRest ? restIsImage : gestureIsImage
+
+    if (!el || activeIsImage) return
+
+    const role: 'gesture' | 'rest' = isRest ? 'rest' : 'gesture'
+    const preferredSrc = isRest
+      ? relaxVideoError || !normalizedRestMediaUrl
+        ? null
+        : relaxBlobUrl || normalizedRestMediaUrl
+      : gestureBlobUrl || gestureMediaUrl
+    const fallbackNetSrc = isRest ? normalizedRestMediaUrl : gestureMediaUrl
+
+    if (!preferredSrc) {
+      el.pause()
       return
     }
 
+    // Only swap `el.src` when switching Gesture <-> Rest or on initial mount.
+    // Never interrupt an already-playing video just because a blob: URL finished downloading.
+    const roleChanged = loadedMediaRoleRef.current !== role
+    const needsInitialSrc = !loadedMediaSrcRef.current || !el.getAttribute('src')
+    const canUpgradeToBlobBeforePlay =
+      !roleChanged &&
+      el.paused &&
+      preferredSrc.startsWith('blob:') &&
+      loadedMediaSrcRef.current !== preferredSrc
+
+    if (roleChanged || needsInitialSrc || canUpgradeToBlobBeforePlay) {
+      loadedMediaRoleRef.current = role
+      loadedMediaSrcRef.current = preferredSrc
+      el.defaultMuted = true
+      el.muted = true
+      el.setAttribute('muted', '')
+      el.playsInline = true
+      el.loop = true
+      el.src = preferredSrc
+      el.load()
+    }
+
+    if (isPaused || phaseCountdown !== null) {
+      el.pause()
+      return
+    }
+
+    // Start cleanly from 0 on each phase/rep start (unless continuing the exact same phase)
     const rafId = requestAnimationFrame(() => {
-      ensureVideoPlaying(videoRef.current, false)
+      ensureVideoPlaying(videoRef.current, true)
     })
 
+    // Self-healing watchdog: recovers from AbortError, stalled network, or autoplay hiccups
     const watchdog = setInterval(() => {
       const cur = videoRef.current
-      if (cur && cur.paused && cur.readyState >= 2) {
+      if (!cur) return
+      cur.defaultMuted = true
+      cur.muted = true
+      if ((cur.error || cur.networkState === 3) && fallbackNetSrc && loadedMediaSrcRef.current !== fallbackNetSrc) {
+        loadedMediaSrcRef.current = fallbackNetSrc
+        cur.src = fallbackNetSrc
+        cur.load()
+        ensureVideoPlaying(cur, false)
+        return
+      }
+      if (cur.paused && !cur.ended) {
+        if (cur.readyState === 0 && cur.networkState !== 2) {
+          cur.load()
+        }
         ensureVideoPlaying(cur, false)
       }
-    }, 500)
+    }, 350)
 
     return () => {
       cancelAnimationFrame(rafId)
       clearInterval(watchdog)
     }
-  }, [screenState, isPaused, phaseCountdown, phase, repetition, gestureBlobUrl, relaxBlobUrl, ensureVideoPlaying])
+  }, [
+    screenState,
+    isPaused,
+    phaseCountdown,
+    phase,
+    repetition,
+    gestureMediaUrl,
+    gestureIsImage,
+    gestureBlobUrl,
+    normalizedRestMediaUrl,
+    restIsImage,
+    relaxBlobUrl,
+    relaxVideoError,
+    ensureVideoPlaying,
+  ])
 
   // ── Report live participant screen status to Researcher Control Panel ──────
   useEffect(() => {
@@ -1298,13 +1404,10 @@ export default function SessionRunner({
             const isRest = phase === 'REST'
             const activeIsImage = isRest ? restIsImage : gestureIsImage
             const activeSrc = isRest
-              ? (relaxVideoError || !restMediaUrl ? null : (restIsImage ? restMediaUrl : (relaxBlobUrl || restMediaUrl)))
-              : (gestureIsImage ? gesture.videoUrl : (gestureBlobUrl || gesture.videoUrl))
-            const videoKey = isRest
-              ? `rest-${repetition}-${relaxBlobUrl ? 'blob' : 'net'}`
-              : `${phase}-${gesture.id}-${repetition}-${gestureBlobUrl ? 'blob' : 'net'}`
+              ? (relaxVideoError || !normalizedRestMediaUrl ? null : (restIsImage ? normalizedRestMediaUrl : (relaxBlobUrl || normalizedRestMediaUrl)))
+              : (gestureIsImage ? gestureMediaUrl : (gestureBlobUrl || gestureMediaUrl))
 
-            if (screenState === 'running' && phaseCountdown === null && activeSrc) {
+            if (screenState === 'running' && activeSrc) {
               if (activeIsImage) {
                 return (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -1321,9 +1424,8 @@ export default function SessionRunner({
               }
               return (
                 <video
-                  key={videoKey}
-                  ref={videoRef}
-                  src={activeSrc}
+                  key="runner-persistent-video"
+                  ref={attachVideoRef}
                   className="w-full h-full object-contain bg-black"
                   autoPlay
                   loop
@@ -1331,16 +1433,25 @@ export default function SessionRunner({
                   playsInline
                   preload="auto"
                   onLoadedData={(e) => {
-                    if (!isPaused) ensureVideoPlaying(e.currentTarget, false)
+                    if (!isPaused && phaseCountdown === null) {
+                      ensureVideoPlaying(e.currentTarget, false)
+                    }
                   }}
                   onCanPlay={(e) => {
-                    if (!isPaused && e.currentTarget.paused) {
+                    if (!isPaused && phaseCountdown === null && e.currentTarget.paused) {
                       ensureVideoPlaying(e.currentTarget, false)
                     }
                   }}
                   onError={(e) => {
-                    console.error('[SessionRunner] video error:', activeSrc, e.currentTarget.error)
-                    if (isRest) setRelaxVideoError(true)
+                    console.error('[SessionRunner] video error:', loadedMediaSrcRef.current, e.currentTarget.error)
+                    const fallback = isRest ? normalizedRestMediaUrl : gestureMediaUrl
+                    if (fallback && loadedMediaSrcRef.current !== fallback) {
+                      loadedMediaSrcRef.current = fallback
+                      e.currentTarget.src = fallback
+                      e.currentTarget.load()
+                    } else if (isRest) {
+                      setRelaxVideoError(true)
+                    }
                   }}
                 />
               )

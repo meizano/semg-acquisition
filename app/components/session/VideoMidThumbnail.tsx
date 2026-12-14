@@ -122,7 +122,7 @@ export function useVideoMidThumbnail(videoUrl: string | null | undefined): strin
   const [thumbSrc, setThumbSrc] = useState<string | null>(() => {
     if (!videoUrl) return null
     if (isImageMediaUrl(videoUrl)) return videoUrl
-    return thumbnailCache.get(videoUrl) ?? null
+    return null
   })
 
   useEffect(() => {
@@ -176,7 +176,7 @@ export default function VideoMidThumbnail({
   const [thumbSrc, setThumbSrc] = useState<string | null>(() => {
     if (!videoUrl) return null
     if (isImageMediaUrl(videoUrl)) return videoUrl
-    return thumbnailCache.get(videoUrl) ?? null
+    return null
   })
   const [failed, setFailed] = useState(false)
 

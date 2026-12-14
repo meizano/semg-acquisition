@@ -8,18 +8,11 @@ set "HTTPS_PROXY="
 
 echo Stopping sEMG Hardware Bridge [Port 8000] and Web App [Port 3000]...
 
-REM Gracefully ask emg_bridge.py to shut down first (if running)
+REM 1. Gracefully ask emg_bridge.py to shut down first (if running)
 powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'http://127.0.0.1:8000/control/shutdown' -TimeoutSec 2 | Out-Null; Write-Host '[OK] Bridge shutdown signal sent.' } catch {}"
 
-REM Close any remaining listeners on ports 3000 and 8000
-for %%P in (3000 8000) do (
-  for /f "tokens=5" %%A in ('netstat -ano ^| findstr /R ":%%P .*LISTENING"') do (
-    if not "%%A"=="0" (
-      echo [STOP] Terminating PID %%A on port %%P...
-      taskkill /PID %%A /F >nul 2>&1
-    )
-  )
-)
+REM 2. Stop ONLY processes listening strictly on LocalPort 3000 or 8000
+powershell -NoProfile -Command "$pids = Get-NetTCPConnection -LocalPort 3000,8000 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique; foreach ($p in $pids) { if ($p -gt 0) { Write-Host ('[STOP] Terminating PID ' + $p); Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } }"
 
 echo Done.
 endlocal
