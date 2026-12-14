@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { Readable } from 'stream'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,16 +68,7 @@ export async function GET(
 
     const chunkSize = end - start + 1
     const nodeStream = fs.createReadStream(filePath, { start, end })
-    const webStream = new ReadableStream({
-      start(controller) {
-        nodeStream.on('data', (chunk) => controller.enqueue(chunk))
-        nodeStream.on('end', () => controller.close())
-        nodeStream.on('error', (err) => controller.error(err))
-      },
-      cancel() {
-        nodeStream.destroy()
-      },
-    })
+    const webStream = Readable.toWeb(nodeStream) as ReadableStream
 
     return new NextResponse(webStream, {
       status: 206,
@@ -91,16 +83,7 @@ export async function GET(
   }
 
   const nodeStream = fs.createReadStream(filePath)
-  const webStream = new ReadableStream({
-    start(controller) {
-      nodeStream.on('data', (chunk) => controller.enqueue(chunk))
-      nodeStream.on('end', () => controller.close())
-      nodeStream.on('error', (err) => controller.error(err))
-    },
-    cancel() {
-      nodeStream.destroy()
-    },
-  })
+  const webStream = Readable.toWeb(nodeStream) as ReadableStream
 
   return new NextResponse(webStream, {
     status: 200,

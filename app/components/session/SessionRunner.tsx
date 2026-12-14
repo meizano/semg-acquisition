@@ -766,6 +766,7 @@ export default function SessionRunner({
       el.muted = true
       el.setAttribute('muted', '')
       el.playsInline = true
+      el.setAttribute('playsinline', '')
       el.loop = true
       el.src = preferredSrc
       el.load()
@@ -776,12 +777,12 @@ export default function SessionRunner({
       return
     }
 
-    // Start cleanly from 0 on each phase/rep start (unless continuing the exact same phase)
-    const rafId = requestAnimationFrame(() => {
-      ensureVideoPlaying(videoRef.current, true)
-    })
+    // Play immediately (do not wait on requestAnimationFrame, which Chrome throttles
+    // when the Participant window is unfocused on a second monitor!)
+    ensureVideoPlaying(el, !roleChanged && !needsInitialSrc)
 
-    // Self-healing watchdog: recovers from AbortError, stalled network, or autoplay hiccups
+    // Gentle self-healing watchdog: retries play() if paused, ONLY swaps to fallback
+    // on real media errors, and NEVER calls cur.load() while decoding/idle!
     const watchdog = setInterval(() => {
       const cur = videoRef.current
       if (!cur) return
@@ -795,15 +796,14 @@ export default function SessionRunner({
         return
       }
       if (cur.paused && !cur.ended) {
-        if (cur.readyState === 0 && cur.networkState !== 2) {
+        if (cur.networkState === 0 && cur.src) {
           cur.load()
         }
         ensureVideoPlaying(cur, false)
       }
-    }, 350)
+    }, 600)
 
     return () => {
-      cancelAnimationFrame(rafId)
       clearInterval(watchdog)
     }
   }, [
