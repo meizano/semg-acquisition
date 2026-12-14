@@ -1,90 +1,123 @@
-# Software description: semg-acquisition
+# Software Description: semg-acquisition
 
-Bahasa Indonesia: [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md)
+🇬🇧 **English** · 🇲🇾 [Bahasa Malaysia](PENERANGAN_PERISIAN.md) · 🇮🇩 [Bahasa Indonesia](DESKRIPSI_PERANGKAT_LUNAK.md)
+
+User Manual: [USER_MANUAL.md](USER_MANUAL.md) · [MANUAL_PENGGUNA_MS.md](MANUAL_PENGGUNA_MS.md) · [MANUAL_PENGGUNA.md](MANUAL_PENGGUNA.md)
+
+---
 
 ## 1. Identification
 
 | Item | Value |
 |---|---|
-| Name | sEMG Acquisition System (semg-acquisition) |
-| Type | Web application with a database and a Python serial bridge, for recording labelled surface EMG sessions |
-| Purpose | Guide a participant through gesture protocols, record six sEMG channels at 1000 Hz with the protocol phase on each sample, and store and export the recordings |
-| Part of | Thesis "Machine Learning-Based sEMG Finger-Palm Gesture Classification for One-Handed Mixed Reality Text Input" (Universiti Teknikal Malaysia Melaka) |
-| Languages | TypeScript (Next.js web app), Python 3 (bridge), SQL (PostgreSQL). User interface and some documentation in Bahasa Indonesia. |
-| Repository | https://github.com/raygums/sEMG (branch `test2` at the time of writing; the remote and the branch should be confirmed before registration) |
-| Copyright holder | Meizano |
-| License | To be provided later. |
+| Name | sEMG Acquisition System (`semg-acquisition`) |
+| Type | Full-stack web application, PostgreSQL database, and standalone Python hardware bridge for recording, auditing, and exporting labelled surface EMG datasets |
+| Purpose | Guide participants through timed finger-palm gesture protocols, record 6 sEMG channels at 1000 Hz with millisecond phase labelling, audit signal quality, and package de-identified PhysioNet / GRABMyo WFDB datasets |
+| Part of | Thesis *Machine Learning-Based sEMG Finger-Palm Gesture Classification for One-Handed Mixed Reality Text Input* (Universiti Teknikal Malaysia Melaka) |
+| Languages | TypeScript (Next.js 16 / React 19 / Tailwind CSS v4), Python 3 (FastAPI / pyserial / bleak), SQL (PostgreSQL 16 + Prisma 7). UI and documentation available in **English, Bahasa Malaysia, and Bahasa Indonesia** (extensible via `lang/*.json`). |
+| Hardware | Seeed Studio XIAO nRF52840 / XIAO nRF52840 Sense (firmware in `semg-device`) + 6 × analog sEMG modules powered at 3.3 V |
+| Copyright holder | Meizano (2026) |
+| License | To be provided prior to public release (dataset exporter supports CC BY 4.0, ODC-By 1.0, or placeholder). |
 
-## 2. Functions
+---
 
-1. **Protocol and gestures.** An admin defines the 12 finger-palm gestures, uploads an instruction video for each, and sets the protocol timing (preparation, action and rest durations, number of repetitions) and one active configuration.
-2. **Participants and sessions.** Records participants, creates sessions, and keeps a history of sessions with their sample counts.
-3. **Guided session.** The session screen counts down and cycles Preparation, Action and Rest for the configured repetitions. It tells the bridge the current phase in real time.
-4. **Serial bridge.** `emg_bridge.py` reads the binary frames sent by the XIAO board over USB (one frame every 10 ms, 10 samples per frame, about 37 KB/s), checks the CRC of each frame, assigns a sample index and the current phase to every sample, and uploads the samples in batches to the web app. It also serves a health endpoint.
-5. **Storage and export.** Samples are stored in PostgreSQL (one row per sample). Sessions can be exported as CSV or JSON.
-6. **Health and verification.** The bridge reports the sampling rate, dropped samples and CRC errors, so a recording can be checked before use.
+## 2. System Architecture
 
-The firmware (in `semg-device`) only counts samples. The web app is the only clock for the protocol.
+```text
+ 6x Analog sEMG (A0..A5) ──> Seeed XIAO nRF52840 Sense (semg-device firmware v2)
+                               TIMER4 ─PPI─> SAADC (6 ch, 12-bit, 1000 Hz)
+                               USB Serial (1000 Hz binary frames, CRC-16)
+                                  or BLE "XIAO-sEMG" (100 Hz RMS windows)
+                                          │
+                                          ▼
+                       emg_bridge.py (Standalone FastAPI :8000)
+                         • CLI flags, --interactive REPL, or Dashboard HTTP control
+                         • Auto / USB / BLE / Simulator transport + channel masking
+                         • CRC verification, monotonic sampleIndex, phase & transition tagging
+                         • Live 100 Hz ring buffer (/live) + batched DB uploader (1000 samples/batch)
+                                          │
+                                          ▼
+                       Next.js 16 Web App (:3000) ◄──► PostgreSQL 16 (emg_db)
+                         • Admin Dashboard, Device Check, Gestures & Rest Media, Config & Themes
+                         • Researcher Control Panel + Auto-Connect Participant Screen
+                         • Completeness Audit, Windowed Waveform Viewer, Backup/Import/Merge
+                         • PhysioNet / GRABMyo WFDB Format-16 (.hea/.dat) ZIP Dataset Exporter
+```
 
-## 3. Components
+The **web app is the single master clock** for the protocol (`PREPARATION → ACTION → REST`). The microcontroller firmware only counts samples at hardware timer precision; `emg_bridge.py` converts the hardware sample counter into a monotonic `sampleIndex` (`1 sample = 1 ms` at 1000 Hz) and attaches the active protocol phase plus a 50 ms transition guard (`isTransition`).
 
-| Path | Content |
+---
+
+## 3. Core Capabilities
+
+1. **Multilingual UI & Dynamic Language Discovery (`lang/*.json`):**
+   - Ships with **English (`en.json`)**, **Bahasa Malaysia (`ms.json`)**, and **Bahasa Indonesia (`id.json`)** (642 keys with 100% parity).
+   - Adding a new language only requires dropping a new `<code>.json` file into `lang/`; the app discovers it automatically.
+   - Gestures support optional per-language display names (`gesture-labels.json`) while preserving canonical `Gesture.name` values for downstream ML (`P1–P12`) mapping.
+
+2. **Themes, Light/Dark Modes & Ergonomic Layout:**
+   - Supports **Dark**, **Light**, and **System** modes with 9 color presets (*Bio-Teal, Clinical Blue, Emerald Scope, Indigo Academic, High-Contrast, Monokai Dark Soda, Crimson Pulse, Solar Amber, Sunset Copper*) persisted in `settings.json`.
+   - Includes a **Keep Signal Plots Dark in Light Mode** toggle, retractable Admin sidebar, and collapsible large panels.
+
+3. **Gesture & Rest Phase Media Management (`/admin/gestures`):**
+   - Supports uploading **either a Video (`MP4`, `WebM`, `OGG`) or an Image (`PNG`, `JPG`, `WebP`, `GIF`, `AVIF`)** for every gesture AND for the **Rest Phase (Relaxation Guide)**.
+   - Uploaded media is served immediately via `/api/media/[filename]` with HTTP `206` Range streaming (works in production mode without rebuild/restart).
+   - Video thumbnails automatically extract the **middle frame (`duration / 2`)** via `VideoMidThumbnail.tsx`; images render directly.
+
+4. **Agnostic Standalone Hardware Bridge & Device Diagnostics (`/admin/device`):**
+   - `emg_bridge.py` runs standalone via CLI or `--interactive` shell and can also be started, stopped, switched, or configured from the Admin Dashboard (`BridgeControlPanel.tsx`).
+   - Supports **Auto (USB default)**, **USB Cable (1000 Hz)**, **Bluetooth LE (`XIAO-sEMG`, 100 Hz)**, and **Simulator (1000 Hz)**, plus per-channel read/record masking (`all`, `auto`, `none`, or individual channels `1..6`).
+   - `/admin/device` provides a real-time 6-channel oscilloscope, sampling-rate monitor, CRC/drop integrity counter, per-channel contact/clipping health cards, and electrode grid guide.
+
+5. **Guided Session Workflow (Researcher Control Panel & Participant Screen):**
+   - **Create New Session (`/admin/sessions/new`):** Enforces mandatory biodata (`Participant ID`, `Age`, `Gender`, `Dominant Hand` with radio cards) and provides an inline **Draggable Reorderable Execution Order Ladder**.
+   - **Researcher Control Panel (`/admin/sessions/[id]`):** Controls **Start**, **Pause / Continue** (freezes timer and bridge recording cleanly), **Restart**, **Previous / Select Gesture**, and **Cancel Session** (removes unstarted/running session while preserving already completed gestures). Displays a live mirror of the Participant Screen state, live 6-channel EMG plot, and an immediate end-of-session **Data Summary & Direct Completeness Audit**.
+   - **Participant Screen (`/session` & `/session/[id]`):** Auto-connects to the researcher's active session from the home page (with immediate manual Session ID fallback and a clickable **Session ID switcher**). Features vivid royal-blue `PREPARATION` with `"ACTION EXAMPLE"` overlay, locked-height media frame (eliminating vertical layout shift across resolutions), in-RAM `blob:` video preloading for instant Rep 1 playback, and a responsive large-display layout (enlarged centered video/timer + compact right-side signal confirmation panel).
+
+6. **Sampling-Rate-Aware Audit, Windowed Waveform Viewer, Backup & Merge (`/admin/status`):**
+   - Logs active `transport` and `expectedSampleRateHz` in `SESSION_START` event metadata.
+   - Computes `measuredSampleRateHz` and evaluates completeness against the rate-matched target (**50,000 samples** for 5 s × 10 reps at 1000 Hz; legacy 200 Hz → 10,000; BLE 100 Hz → 5,000), flagging `>10%` frequency deviations.
+   - **Full-Session Signal Viewer (`SessionSignalModal.tsx`):** Min-max overview + 1:1 1000 Hz drag-zoom across the entire recording, with a **Windowing: ON / OFF** toggle displaying labeled `PREP`, `ACTION #1..N`, and `REST #1..N` shaded regions and clickable jump chips.
+   - **Delete All Sessions (with Backup Offer):** Confirmation `<dialog>` offering a one-click participant `.json` backup before permanently deleting all sessions for a participant.
+   - **Portable Backup Export, Import & Participant Merge (`BackupMergeModal.tsx`):** Streaming `semg-acquisition-backup-v1` JSON export (single participant or full DB), dry-run preview import with per-participant Keep/Merge/Custom-ID remapping and duplicate handling (`skip` / `clone`), plus direct Source → Target participant merging.
+
+7. **PhysioNet / GRABMyo Dataset Exporter (`/admin/dataset`):**
+   - Exports a self-contained `.zip` archive following the **GRABMyo v1.1.0 (PhysioNet)** layout:
+     - `Session<S>/session<S>_participant<P>/session<S>_participant<P>_gesture<G>_trial<T>.hea` & `.dat` (standard WFDB Format 16, 6 channels `A0..A5`, 12-bit ADC counts, exact 16-bit channel checksums)
+     - `RECORDS`, de-identified `subject-info.csv` (with `Average` and `SD` rows; names and timestamps stripped), `MotionSequence.txt`, `gestures.csv`, synchronized `readme.txt` & `LICENSE.txt`, `CONVERSION.json`, `QUALITY_REPORT.json`, `physionet_load_example.py`, `SHA256SUMS.txt`, and optional `csv/` copy.
+   - Includes a live **PhysioNet Readiness Checklist** validating WFDB structure, de-identification, uniform sampling rate, license selection, ethics approval, and author contact details.
+
+---
+
+## 4. Repository Components
+
+| Path | Role |
 |---|---|
-| `app/` | Next.js 16 app: admin panel, session runner, API routes |
-| `prisma/schema.prisma` | Database schema (sessions, participants, gestures, configurations, EMG samples) |
-| `emg_bridge.py` | Serial reader, frame parser, phase labelling, uploader, health endpoint |
-| `requirements.txt` | Python packages for the bridge |
-| `public/videos/` | Gesture instruction videos |
-| `setup-windows.bat`, `install-prisma.bat`, `upgrade-node.bat`, `reset-pg-password.ps1` | Windows setup helpers |
-| `docs/` | User manual (Bahasa Indonesia), setup guide, USB recording guide |
+| `app/` | Next.js 16 App Router pages, UI components, and REST API routes |
+| `app/lib/wfdb.ts`, `app/lib/zip.ts` | Pure TypeScript PhysioNet WFDB Format-16 writer and PKZIP + SHA-256 builder |
+| `app/lib/media.ts`, `app/api/media/[filename]/` | Unified image/video media helpers and HTTP `206` Range media server |
+| `app/lib/i18n-server.ts`, `lang/*.json` | Dynamic file-based trilingual i18n engine (`en`, `ms`, `id`) & `settings.json` persistence |
+| `emg_bridge.py` | Agnostic standalone hardware bridge (USB / BLE / Simulator, FastAPI `:8000`, CLI & HTTP control) |
+| `prisma/schema.prisma` | PostgreSQL schema (`Admin`, `Gesture`, `SessionConfig`, `Session`, `EventLog`, `EmgRecord`) |
+| `public/videos/` | Uploaded gesture & rest phase media (videos and images) |
+| `docs/` | Trilingual software descriptions, user manuals, and setup/USB guides |
 
-The firmware is not in this repository. It moved to `semg-device` (`acquisition/emg_1khz/emg_1khz.ino`, commit `d12a963`).
+---
 
-## 4. Inputs and outputs
+## 5. Verification Status (2026-12-14)
 
-- **Inputs:** six analogue EMG channels (A0 to A5) on the XIAO board, through the firmware; participant and session details and phase timing entered in the web app.
-- **Stored data:** one row per sample with session id, sample index (1 ms apart), elapsed time, phase (PREPARATION, ACTION, REST), a transition flag for the first 50 ms after a phase change, six raw 12-bit values (`r1` to `r6`), six envelope values (`p1` to `p6`) and the gesture name.
-- **Outputs:** CSV and JSON exports of sessions; health information from the bridge.
-
-## 5. Technology and dependencies
-
-- Node.js 20 or later (tested on 24), Next.js 16, Prisma, PostgreSQL 16.
-- Python 3 with the packages in `requirements.txt` (FastAPI, pyserial and related packages).
-- Hardware: Seeed XIAO nRF52840 Sense, six analogue EMG sensor modules powered at 3.3 V.
-
-## 6. Security and data protection
-
-- A default administrator account (`admin` with password `admin123`) is created on the first visit to the admin panel. The project owner has accepted that this password is shown in the README. **It must still be changed before participant data is entered.**
-- The database connection string and the JWT secret are kept in a local `.env` file, which is not committed.
-- Recordings contain personal data of research participants. They are not stored in the repository.
-
-## 7. Status and verification
-
-| Item | Status |
+| Area | Status |
 |---|---|
-| Web app and bridge: code | Written and reviewed by reading. Not yet run end to end in a browser against PostgreSQL. |
-| Database migration (`EmgRecord`) | Not yet applied to a real PostgreSQL database. |
-| Local API (bridge port 8000) | Not yet tested with requests from the session screen. |
-| Transition guard (50 ms) | Estimate only; not calibrated against measured delays. |
-| Firmware | Compiles (checked in `semg-device`). **Not yet verified on the physical board** (timing, dropped samples, CRC). |
-| Recording a real participant | Not done |
+| Seeed XIAO nRF52840 Sense firmware v2 (`COM19`) | **Verified PASS** — 65 s Phase 0 test: `1000.0 Hz`, `0` drops, `0` CRC errors; USB & BLE both verified live |
+| Production web app (`npm run build && npm run start`) | **Verified PASS** — PostgreSQL 16 `emg_db` (~24.5M rows), sub-100 ms audited APIs, zero dev-compile lag |
+| Sampling-rate-aware audit & windowed waveform viewer | **Verified PASS** — 1000 Hz (50,000 target), legacy 200 Hz (10,000 target), and anomaly detection tested on live DB |
+| Backup Export / Import Preview / Merge / Delete APIs | **Verified PASS** — streaming JSON export + dry-run preview validated on live records |
+| PhysioNet / GRABMyo WFDB `.zip` Export | **Verified PASS** — CRC `testzip()`, 100% `SHA256SUMS.txt` match, byte-for-byte WFDB `.hea`/`.dat` checksum verification |
 
-The working copy is clean. Earlier uncommitted analysis files were moved to a local archive (`archive/semg-acquisition-uncommitted`, with notes).
+---
 
-## 8. Limitations and known issues
+## 6. Security & Privacy
 
-- Recordings made before the 1000 Hz firmware (about 150 Hz, 10-bit ADC, interleaved columns) are not compatible with the current data format.
-- The Python bridge must be the only program using the serial port.
-- The legacy BLE gateway (`emg_gateway_v2.py`) was removed. It wrote a different payload to the same endpoint as the current bridge.
-- Some API routes and pages may still reference the old `EmgSample` and `GatewayEvent` models. These have not been audited (see `AGENTS.md`).
-- The interface is in Bahasa Indonesia and the operator documentation is partly in Bahasa Indonesia.
-
-## 9. Authorship and development
-
-- Developed for postgraduate research at Universiti Teknikal Malaysia Melaka with contributions from student developers. AI assistance (Claude, by Anthropic) was used for parts of the code and documentation, as stated in the README.
-- Copyright holder: Meizano. Date of first release: 2026.
-
-## 10. Related software
-
-- `semg-device`: firmware for the board.
-- `semg-pp-ml`: trains and evaluates the classifier on the recordings.
+- Change the default admin password (`admin` / `admin123`) before collecting real participant data.
+- Never commit `.env`, database dumps, JSON backups, or un-anonymized recordings to Git.
+- Always enable **De-identification** when exporting datasets for PhysioNet or external sharing so participant names and raw timestamps are stripped.

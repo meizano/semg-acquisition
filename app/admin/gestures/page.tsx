@@ -1,10 +1,16 @@
 import { prisma } from '@/app/lib/prisma'
+import { readAppSettings } from '@/app/lib/i18n-server'
 import GestureManager from '@/app/components/admin/GestureManager'
 
+export const dynamic = 'force-dynamic'
+
 export default async function GesturesPage() {
-  const gestures = await prisma.gesture.findMany({
-    orderBy: { orderIndex: 'asc' },
-  })
+  const [gestures, settings] = await Promise.all([
+    prisma.gesture.findMany({
+      orderBy: { orderIndex: 'asc' },
+    }),
+    Promise.resolve(readAppSettings()),
+  ])
 
   const serialized = gestures.map((g) => ({
     ...g,
@@ -12,5 +18,10 @@ export default async function GesturesPage() {
     updatedAt: g.updatedAt.toISOString(),
   }))
 
-  return <GestureManager gestures={serialized as unknown as Parameters<typeof GestureManager>[0]['gestures']} />
+  return (
+    <GestureManager
+      gestures={serialized as unknown as Parameters<typeof GestureManager>[0]['gestures']}
+      initialRestMediaUrl={settings.restMediaUrl}
+    />
+  )
 }

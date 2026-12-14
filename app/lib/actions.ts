@@ -2,6 +2,7 @@
 
 import { prisma } from './prisma'
 import { revalidatePath } from 'next/cache'
+import { deleteGestureLabelsFor, saveGestureLabelsFor } from './i18n-server'
 import { redirect } from 'next/navigation'
 import {
   hashPassword,
@@ -51,46 +52,74 @@ export async function logoutAction() {
 // GESTURE ACTIONS
 // ============================================
 
+function extractPerLangLabels(formData: FormData): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of formData.entries()) {
+    if (k.startsWith('label_') && typeof v === 'string') {
+      const code = k.slice('label_'.length).trim()
+      if (code && v.trim()) {
+        out[code] = v.trim()
+      }
+    }
+  }
+  return out
+}
+
 export async function createGesture(formData: FormData) {
   const session = await getSession()
   if (!session) redirect('/login')
 
-  const name = formData.get('name') as string
-  const label = formData.get('label') as string
+  const name = (formData.get('name') as string).trim()
+  const perLang = extractPerLangLabels(formData)
+  const rawLabel = (formData.get('label') as string | null)?.trim() || ''
+  const label = rawLabel || Object.values(perLang)[0] || name
   const description = formData.get('description') as string | null
-  const videoUrl = formData.get('videoUrl') as string | null
+  const videoUrl = ((formData.get('videoUrl') as string | null) || '').trim() || null
   const orderIndex = parseInt(formData.get('orderIndex') as string) || 0
 
   await prisma.gesture.create({
     data: { name, label, description, videoUrl, orderIndex },
   })
+  saveGestureLabelsFor(name, perLang)
 
   revalidatePath('/admin/gestures')
+  revalidatePath('/admin/sessions/new')
+  revalidatePath('/admin/status')
 }
 
 export async function updateGesture(id: string, formData: FormData) {
   const session = await getSession()
   if (!session) redirect('/login')
 
-  const name = formData.get('name') as string
-  const label = formData.get('label') as string
+  const existing = await prisma.gesture.findUnique({ where: { id }, select: { name: true } })
+  const name = (formData.get('name') as string).trim()
+  const perLang = extractPerLangLabels(formData)
+  const rawLabel = (formData.get('label') as string | null)?.trim() || ''
+  const label = rawLabel || Object.values(perLang)[0] || name
   const description = formData.get('description') as string | null
-  const videoUrl = formData.get('videoUrl') as string | null
+  const videoUrl = ((formData.get('videoUrl') as string | null) || '').trim() || null
   const orderIndex = parseInt(formData.get('orderIndex') as string) || 0
 
   await prisma.gesture.update({
     where: { id },
     data: { name, label, description, videoUrl, orderIndex },
   })
+  saveGestureLabelsFor(name, perLang, existing?.name)
 
   revalidatePath('/admin/gestures')
+  revalidatePath('/admin/sessions/new')
+  revalidatePath('/admin/status')
 }
 
 export async function deleteGesture(id: string) {
   const session = await getSession()
   if (!session) redirect('/login')
 
+  const existing = await prisma.gesture.findUnique({ where: { id }, select: { name: true } })
   await prisma.gesture.delete({ where: { id } })
+  if (existing?.name) {
+    deleteGestureLabelsFor(existing.name)
+  }
   revalidatePath('/admin/gestures')
 }
 

@@ -1,7 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Cpu, RefreshCw, AlertTriangle, CheckCircle2, XCircle, Activity, Radio, Clock } from 'lucide-react'
+import Link from 'next/link'
+import { Cpu, RefreshCw, CheckCircle2, XCircle, Activity, Radio, Sliders } from 'lucide-react'
+import { useI18n } from '@/app/components/i18n/I18nProvider'
+import BridgeControlPanel from '@/app/components/admin/BridgeControlPanel'
 
 interface HardwareStatus {
   ok: boolean
@@ -14,6 +17,9 @@ interface HardwareStatus {
   totalSamplesReceived: number
   port: string
   baudrate: number
+  transport?: 'usb' | 'ble' | 'sim' | 'disconnected'
+  channels?: string
+  enabledChannels?: number[]
   activeSessionId: string | null
   currentPhase: string | null
   bufferSize: number
@@ -22,9 +28,11 @@ interface HardwareStatus {
 }
 
 export default function HardwareStatusCard() {
+  const { t } = useI18n()
   const [status, setStatus] = useState<HardwareStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [showControls, setShowControls] = useState(false)
 
   const checkStatus = async (isManual = false) => {
     if (isManual) setRefreshing(true)
@@ -84,11 +92,10 @@ export default function HardwareStatusCard() {
           </div>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-black text-white flex items-center gap-2">
-                Status Alat EMG & Bridge Hardware
+                {t('hw.title')}
               </h2>
-              {/* Badge Status */}
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border ${
                   isStreaming
@@ -112,36 +119,51 @@ export default function HardwareStatusCard() {
                   }`}
                 />
                 {loading
-                  ? 'Memeriksa...'
+                  ? t('hw.checking')
                   : isStreaming
-                  ? 'ALAT AKTIF & MENGALIR'
+                  ? t('hw.statusStreaming')
                   : isDeviceConnected
-                  ? 'PORT TERHUBUNG (STANDBY)'
+                  ? t('hw.statusStandby')
                   : isBridgeOnline
-                  ? 'ALAT MATI / TIDAK TERDETEKSI'
-                  : 'BRIDGE OFFLINE'}
+                  ? t('hw.statusDisconnected')
+                  : t('hw.statusOffline')}
               </span>
             </div>
 
             <p className="text-xs text-white/80 mt-1 font-medium max-w-2xl leading-relaxed">
-              {loading
-                ? 'Menghubungi Python Bridge dan port serial...'
-                : status?.message}
+              {loading ? t('hw.checkingMsg') : status?.message}
             </p>
           </div>
         </div>
 
         {/* Right: Actions & Live Indicators */}
-        <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowControls((s) => !s)}
+            aria-expanded={showControls}
+            className="btn btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5 font-bold"
+          >
+            <Sliders size={13} />
+            <span>{t('bridge.controlsBtn')}</span>
+          </button>
+          <Link
+            href="/admin/device"
+            className="btn btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5 font-bold"
+            title={t('hw.checkSignalBtn')}
+          >
+            <Activity size={13} />
+            <span>{t('hw.checkSignalBtn')}</span>
+          </Link>
           <button
             type="button"
             onClick={() => checkStatus(true)}
             disabled={refreshing}
             className="btn btn-ghost text-xs px-3 py-1.5 border border-white/15 hover:border-white/30 text-white/80 hover:text-white flex items-center gap-1.5"
-            title="Periksa ulang koneksi hardware"
+            title={t('hw.recheckBtn')}
           >
             <RefreshCw size={13} className={refreshing ? 'animate-spin text-teal-400' : ''} />
-            <span>Cek Ulang</span>
+            <span>{t('hw.recheckBtn')}</span>
           </button>
         </div>
       </div>
@@ -150,48 +172,59 @@ export default function HardwareStatusCard() {
       {status && (
         <div className="mt-4 pt-3.5 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="bg-black/30 p-2.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase font-bold text-white/50 block">Port Serial</span>
-            <span className="font-mono font-bold text-white mt-0.5 block">
-              {status.port} @ {status.baudrate} baud
+            <span className="text-[10px] uppercase font-bold text-white/50 block">{t('hw.serialPort')}</span>
+            <span className="font-mono font-bold text-white mt-0.5 block truncate">
+              {status.transport === 'ble'
+                ? status.port
+                : status.transport === 'sim'
+                ? 'SIM (1000 Hz)'
+                : `${status.port} @ ${status.baudrate} baud`}
             </span>
           </div>
 
           <div className="bg-black/30 p-2.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase font-bold text-white/50 block">Sinyal Masuk</span>
+            <span className="text-[10px] uppercase font-bold text-white/50 block">{t('hw.incomingSignal')}</span>
             <span className="font-mono font-bold mt-0.5 block text-teal-300">
               {status.isStreaming ? (
                 <span className="flex items-center gap-1 text-emerald-400">
-                  <Radio size={12} className="animate-pulse" /> Mengalir Aktif
+                  <Radio size={12} className="animate-pulse" /> {t('hw.streamingActive')}
                 </span>
               ) : status.lastSampleAgoSec !== null ? (
-                `${status.lastSampleAgoSec}s lalu`
+                `${status.lastSampleAgoSec}s`
               ) : (
-                <span className="text-amber-300">Belum ada sinyal</span>
+                <span className="text-amber-300">{t('hw.noSignalYet')}</span>
               )}
             </span>
           </div>
 
           <div className="bg-black/30 p-2.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase font-bold text-white/50 block">Python Bridge</span>
+            <span className="text-[10px] uppercase font-bold text-white/50 block">{t('hw.pythonBridge')}</span>
             <span className="font-mono font-bold mt-0.5 block">
               {status.bridgeOnline ? (
                 <span className="text-emerald-300 flex items-center gap-1">
-                  <CheckCircle2 size={12} /> Running (:8000)
+                  <CheckCircle2 size={12} /> {t('hw.bridgeRunning')}
                 </span>
               ) : (
                 <span className="text-rose-400 flex items-center gap-1">
-                  <XCircle size={12} /> Mati
+                  <XCircle size={12} /> {t('hw.bridgeStopped')}
                 </span>
               )}
             </span>
           </div>
 
           <div className="bg-black/30 p-2.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase font-bold text-white/50 block">Rekam DB Terakhir</span>
-            <span className="font-mono font-medium text-white/70 mt-0.5 block truncate" title={status.lastDbRecordWib || 'Belum ada'}>
+            <span className="text-[10px] uppercase font-bold text-white/50 block">{t('hw.lastDbRecord')}</span>
+            <span className="font-mono font-medium text-white/70 mt-0.5 block truncate" title={status.lastDbRecordWib || '-'}>
               {status.lastDbRecordWib ? status.lastDbRecordWib.slice(11) + ' WIB' : '-'}
             </span>
           </div>
+        </div>
+      )}
+
+      {/* Expandable Inline Bridge Controls on Admin Dashboard */}
+      {showControls && (
+        <div className="mt-4 pt-4 border-t border-white/10">
+          <BridgeControlPanel compact onStateChange={() => checkStatus(false)} />
         </div>
       )}
     </div>

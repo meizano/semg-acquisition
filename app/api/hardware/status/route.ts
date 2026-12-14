@@ -12,8 +12,15 @@ export async function GET() {
   let isStreaming = false
   let lastSampleAgoSec: number | null = null
   let totalSamplesReceived = 0
-  let port = 'COM3'
-  let baudrate = 115200
+  let port = 'COM19'
+  let baudrate = 2000000
+  let transport = 'disconnected'
+  let desiredTransport = 'auto'
+  let channels = 'all'
+  let enabledChannels: number[] = [1, 2, 3, 4, 5, 6]
+  let bleAvailable = false
+  let lastError: string | null = null
+  let expectedSampleRateHz = 1000
   let activeSessionId: string | null = null
   let currentPhase: string | null = null
   let bufferSize = 0
@@ -39,8 +46,15 @@ export async function GET() {
         isStreaming = typeof data.isStreaming === 'boolean' ? data.isStreaming : false
         lastSampleAgoSec = data.lastSampleAgoSec ?? null
         totalSamplesReceived = data.totalSamplesReceived ?? 0
-        port = data.port ?? 'COM3'
-        baudrate = data.baudrate ?? 115200
+        port = data.port ?? 'COM19'
+        baudrate = data.baudrate ?? 2000000
+        transport = data.transport ?? 'disconnected'
+        desiredTransport = data.desiredTransport ?? 'auto'
+        channels = data.channels ?? 'all'
+        enabledChannels = Array.isArray(data.enabledChannels) ? data.enabledChannels : [1, 2, 3, 4, 5, 6]
+        bleAvailable = !!data.bleAvailable
+        lastError = data.lastError ?? null
+        expectedSampleRateHz = data.expectedSampleRateHz ?? 1000
         activeSessionId = data.sessionId ?? null
         currentPhase = data.currentPhase ?? null
         bufferSize = data.bufferSize ?? 0
@@ -58,20 +72,40 @@ export async function GET() {
     bridgeOnline = false
   }
 
-  // 2. Query latest database record for metadata display only
+  // 2. Query latest database record metadata with 30s in-memory cache so we never
+  // hit the 24.5M-row EmgRecord table on every 2-3s hardware poll.
+  const g = globalThis as unknown as {
+    lastEmgBatchAt?: number
+    lastEmgSessionId?: string
+    __hwLastDbCache?: { wib: string | null; sessionId: string | null; fetchedAt: number }
+  }
   let lastDbRecordWib: string | null = null
   let lastDbSessionId: string | null = null
-  try {
-    const latest = await prisma.emgRecord.findFirst({
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true, sessionId: true },
-    })
-    if (latest) {
-      lastDbRecordWib = toWibString(latest.createdAt)
-      lastDbSessionId = latest.sessionId
+
+  if (g.lastEmgBatchAt) {
+    lastDbRecordWib = toWibString(new Date(g.lastEmgBatchAt))
+    lastDbSessionId = g.lastEmgSessionId ?? null
+  } else if (g.__hwLastDbCache && Date.now() - g.__hwLastDbCache.fetchedAt < 30_000) {
+    lastDbRecordWib = g.__hwLastDbCache.wib
+    lastDbSessionId = g.__hwLastDbCache.sessionId
+  } else {
+    try {
+      const latest = await prisma.emgRecord.findFirst({
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true, sessionId: true },
+      })
+      if (latest) {
+        lastDbRecordWib = toWibString(latest.createdAt)
+        lastDbSessionId = latest.sessionId
+      }
+      g.__hwLastDbCache = {
+        wib: lastDbRecordWib,
+        sessionId: lastDbSessionId,
+        fetchedAt: Date.now(),
+      }
+    } catch {
+      // ignore DB errors
     }
-  } catch {
-    // ignore DB errors
   }
 
   // 3. Determine status & Indonesian message
@@ -103,6 +137,13 @@ export async function GET() {
     totalSamplesReceived,
     port,
     baudrate,
+    transport,
+    desiredTransport,
+    channels,
+    enabledChannels,
+    bleAvailable,
+    lastError,
+    expectedSampleRateHz,
     activeSessionId,
     currentPhase,
     bufferSize,

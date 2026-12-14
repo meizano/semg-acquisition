@@ -1,32 +1,65 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { clearControlledSession, getControlledSessionId, getParticipantLiveState, setControlledSession } from '@/app/lib/active-session'
 
-type AllowedStatus = 'pending' | 'running' | 'completed' | 'aborted'
-const ALLOWED_STATUSES: AllowedStatus[] = ['pending', 'running', 'completed', 'aborted']
+type AllowedStatus = 'pending' | 'running' | 'paused' | 'completed' | 'aborted'
+const ALLOWED_STATUSES: AllowedStatus[] = ['pending', 'running', 'paused', 'completed', 'aborted']
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/sessions/[id]
 // Lightweight by default (no events) — safe to poll every 500 ms.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params
 
-  const session = await prisma.session.findUnique({
-    where: { id },
-    include: { gesture: true, config: true },
-  })
+  const wantCounts = req.nextUrl.searchParams.get('counts') === '1'
+  const isLite = req.nextUrl.searchParams.get('lite') === '1'
+
+  const session = isLite
+    ? await prisma.session.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          startedAt: true,
+          completedAt: true,
+        },
+      })
+    : await prisma.session.findUnique({
+        where: { id },
+        include: {
+          gesture: true,
+          config: true,
+          ...(wantCounts ? { _count: { select: { emgRecords: true, events: true } } } : {}),
+        },
+      })
 
   if (!session) {
     return NextResponse.json({ error: 'Session not found' }, { status: 404 })
   }
 
-  return NextResponse.json(session, {
-    headers: { 'Cache-Control': 'no-store, max-age=0' },
-  })
+  // Heartbeat from Researcher Control Panel: mark this session as actively controlled
+  if (
+    req.nextUrl.searchParams.get('controller') === '1' &&
+    (session.status === 'pending' || session.status === 'running' || session.status === 'paused')
+  ) {
+    setControlledSession(session.id)
+  }
+
+  return NextResponse.json(
+    {
+      ...session,
+      activeControlledSessionId: getControlledSessionId(),
+      participantState: getParticipantLiveState(session.id),
+    },
+    {
+      headers: { 'Cache-Control': 'no-store, max-age=0' },
+    },
+  )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -59,9 +92,19 @@ export async function PATCH(
 
   if (body.status !== undefined) {
     data.status = body.status
-    if (body.status === 'running')   data.startedAt   = new Date()
-    if (body.status === 'completed' || body.status === 'aborted')
-                                      data.completedAt = new Date()
+    if (body.status === 'running') {
+      const existing = await prisma.session.findUnique({
+        where: { id },
+        select: { startedAt: true },
+      })
+      if (!existing?.startedAt) {
+        data.startedAt = new Date()
+      }
+      data.completedAt = null
+    }
+    if (body.status === 'completed' || body.status === 'aborted') {
+      data.completedAt = new Date()
+    }
   }
 
   // Participant bio fields (editable from SessionHistory modal)
@@ -82,6 +125,11 @@ export async function PATCH(
       data,
       include: { gesture: true, config: true },
     })
+    if (session.status === 'running' || session.status === 'paused') {
+      setControlledSession(session.id)
+    } else if (session.status === 'completed' || session.status === 'aborted') {
+      clearControlledSession(session.id)
+    }
     return NextResponse.json(session)
   } catch {
     return NextResponse.json({ error: 'Session not found' }, { status: 404 })
@@ -98,6 +146,7 @@ export async function DELETE(
   const { id } = await params
   try {
     await prisma.session.delete({ where: { id } })
+    clearControlledSession(id)
     return NextResponse.json({ success: true })
   } catch {
     return NextResponse.json({ error: 'Failed to delete session' }, { status: 500 })

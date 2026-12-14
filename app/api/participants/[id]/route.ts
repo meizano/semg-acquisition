@@ -256,3 +256,61 @@ export async function GET(
     )
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DELETE /api/participants/[id]
+// Permanently deletes all sessions (and cascaded EventLog + EmgRecord rows)
+// belonging to a participant. Called only after explicit user confirmation.
+// ─────────────────────────────────────────────────────────────────────────────
+export async function DELETE(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id: queryParam } = await params
+  const decodedId = decodeURIComponent(queryParam).trim()
+
+  if (!decodedId || decodedId === 'list') {
+    return NextResponse.json({ error: 'Invalid participant identifier' }, { status: 400 })
+  }
+
+  try {
+    // Prefer exact participantId match; fall back to participantName when participantId is null
+    const matchingSessions = await prisma.session.findMany({
+      where: {
+        OR: [
+          { participantId: decodedId },
+          { participantId: null, participantName: decodedId },
+        ],
+      },
+      select: { id: true },
+    })
+
+    if (matchingSessions.length === 0) {
+      return NextResponse.json(
+        { error: `No sessions found for participant "${decodedId}"` },
+        { status: 404 }
+      )
+    }
+
+    const ids = matchingSessions.map((s) => s.id)
+    const deleted = await prisma.session.deleteMany({
+      where: { id: { in: ids } },
+    })
+
+    // Invalidate cached session EMG counts
+    const g = globalThis as unknown as { __semgSessionCountsCache?: unknown }
+    g.__semgSessionCountsCache = undefined
+
+    return NextResponse.json({
+      ok: true,
+      participantId: decodedId,
+      deletedSessions: deleted.count,
+    })
+  } catch (error) {
+    console.error('Delete participant error:', error)
+    return NextResponse.json(
+      { error: 'Failed to delete participant sessions' },
+      { status: 500 }
+    )
+  }
+}

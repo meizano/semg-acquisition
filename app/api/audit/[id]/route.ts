@@ -10,6 +10,7 @@ export async function GET(
 
   try {
     // 1. Find sessions matching participantId, participantName, or direct sessionId
+    // (metadata only — ACTION sample counts are aggregated directly in PostgreSQL below)
     let sessions = await prisma.session.findMany({
       where: {
         OR: [
@@ -21,21 +22,6 @@ export async function GET(
       include: {
         gesture: true,
         config: true,
-        emgRecords: {
-          where: { phase: 'ACTION' },
-          select: {
-            sampleIndex: true,
-            elapsedMs: true,
-            phase: true,
-            p1: true,
-            p2: true,
-            p3: true,
-            p4: true,
-            p5: true,
-            p6: true,
-          },
-          orderBy: { sampleIndex: 'asc' },
-        },
       },
       orderBy: { createdAt: 'desc' },
     })
@@ -58,21 +44,6 @@ export async function GET(
         include: {
           gesture: true,
           config: true,
-          emgRecords: {
-            where: { phase: 'ACTION' },
-            select: {
-              sampleIndex: true,
-              elapsedMs: true,
-              phase: true,
-              p1: true,
-              p2: true,
-              p3: true,
-              p4: true,
-              p5: true,
-              p6: true,
-            },
-            orderBy: { sampleIndex: 'asc' },
-          },
         },
         orderBy: { createdAt: 'desc' },
       })
@@ -91,6 +62,101 @@ export async function GET(
       orderBy: { orderIndex: 'asc' },
     })
 
+    // Pick best session per gesture first, then aggregate ONLY those sessions in SQL
+    const selectedByGesture = new Map<string, (typeof sessions)[number]>()
+    for (const g of allGestures) {
+      const matching = sessions.filter((s) => s.gestureId === g.id)
+      const best = matching.find((s) => s.status === 'completed') || matching[0] || null
+      if (best) selectedByGesture.set(g.id, best)
+    }
+
+    const targetSessionIds = Array.from(new Set(Array.from(selectedByGesture.values()).map((s) => s.id)))
+    const actionAggMap = new Map<
+      string,
+      { actualActionSamples: number; activeSamples: number; activeSecondsCovered: number }
+    >()
+    const rateAggMap = new Map<
+      string,
+      { totalSamples: number; minElapsedMs: number; maxElapsedMs: number; minIdx: number; maxIdx: number }
+    >()
+    const loggedRateMap = new Map<string, { expectedHz: number | null; transport: string | null }>()
+
+    if (targetSessionIds.length > 0) {
+      const [aggRows, rateRows, startEvents] = await Promise.all([
+        prisma.$queryRaw<
+          Array<{
+            sessionId: string
+            actualActionSamples: number
+            activeSamples: number
+            activeSecondsCovered: number
+          }>
+        >`
+          SELECT
+            "sessionId",
+            COUNT(*)::int AS "actualActionSamples",
+            COUNT(*) FILTER (WHERE p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10)::int AS "activeSamples",
+            COUNT(DISTINCT FLOOR("elapsedMs" / 1000.0)) FILTER (WHERE p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10)::int AS "activeSecondsCovered"
+          FROM "EmgRecord"
+          WHERE "sessionId" = ANY(${targetSessionIds}::text[])
+            AND phase = 'ACTION'
+          GROUP BY "sessionId"
+        `,
+        prisma.$queryRaw<
+          Array<{
+            sessionId: string
+            totalSamples: number
+            minElapsedMs: number
+            maxElapsedMs: number
+            minIdx: number
+            maxIdx: number
+          }>
+        >`
+          SELECT
+            "sessionId",
+            COUNT(*)::int AS "totalSamples",
+            COALESCE(MIN("elapsedMs"), 0)::int AS "minElapsedMs",
+            COALESCE(MAX("elapsedMs"), 0)::int AS "maxElapsedMs",
+            COALESCE(MIN("sampleIndex"), 0)::int AS "minIdx",
+            COALESCE(MAX("sampleIndex"), 0)::int AS "maxIdx"
+          FROM "EmgRecord"
+          WHERE "sessionId" = ANY(${targetSessionIds}::text[])
+          GROUP BY "sessionId"
+        `,
+        prisma.eventLog.findMany({
+          where: {
+            sessionId: { in: targetSessionIds },
+            eventType: 'SESSION_START',
+          },
+          select: { sessionId: true, metadata: true },
+        }),
+      ])
+
+      for (const r of aggRows) {
+        actionAggMap.set(r.sessionId, {
+          actualActionSamples: Number(r.actualActionSamples),
+          activeSamples: Number(r.activeSamples),
+          activeSecondsCovered: Number(r.activeSecondsCovered),
+        })
+      }
+      for (const r of rateRows) {
+        rateAggMap.set(r.sessionId, {
+          totalSamples: Number(r.totalSamples),
+          minElapsedMs: Number(r.minElapsedMs),
+          maxElapsedMs: Number(r.maxElapsedMs),
+          minIdx: Number(r.minIdx),
+          maxIdx: Number(r.maxIdx),
+        })
+      }
+      for (const ev of startEvents) {
+        const meta = (ev.metadata && typeof ev.metadata === 'object' ? ev.metadata : null) as Record<string, unknown> | null
+        const exp = meta && typeof meta.expectedSampleRateHz === 'number' ? meta.expectedSampleRateHz : null
+        const tr = meta && typeof meta.transport === 'string' ? meta.transport : null
+        if (exp || tr) {
+          loggedRateMap.set(ev.sessionId, { expectedHz: exp, transport: tr })
+        }
+      }
+    }
+
     const primarySession = sessions[0]
     const participantInfo = {
       participantId: primarySession.participantId,
@@ -99,13 +165,12 @@ export async function GET(
       gender: formatGender(primarySession.gender),
       dominantHand: formatDominantHand(primarySession.dominantHand),
       condition: primarySession.condition,
+      totalSessionsCount: sessions.length,
     }
 
     // 3. Map each gesture to its audit result
     const gestureAudits = allGestures.map((g) => {
-      // Find the best session for this gesture (prefer completed, otherwise latest)
-      const matching = sessions.filter((s) => s.gestureId === g.id)
-      const session = matching.find((s) => s.status === 'completed') || matching[0] || null
+      const session = selectedByGesture.get(g.id) ?? null
 
       if (!session) {
         return {
@@ -116,6 +181,10 @@ export async function GET(
           status: 'NOT_RECORDED',
           sessionId: null,
           targetActionDurationSec: 0,
+          nominalSampleRateHz: 1000,
+          measuredSampleRateHz: null as number | null,
+          rateOk: true,
+          transport: null as string | null,
           targetSamples: 0,
           actualActionSamples: 0,
           activeSamples: 0,
@@ -131,41 +200,41 @@ export async function GET(
       const actionDuration = session.config?.actionDuration ?? 5
       const repetitionCount = session.config?.repetitionCount ?? 10
       const targetActionDurationSec = actionDuration * repetitionCount
-      const targetSamples = targetActionDurationSec * 200 // 200 Hz
 
-      const actionRecords = session.emgRecords.filter((r) => r.phase === 'ACTION')
-      const actualActionSamples = actionRecords.length
+      const rateInfo = rateAggMap.get(session.id)
+      const loggedInfo = loggedRateMap.get(session.id)
+      const spanMs = rateInfo ? Math.max(0, rateInfo.maxElapsedMs - rateInfo.minElapsedMs) : 0
+      const measuredSampleRateHz =
+        rateInfo && rateInfo.totalSamples > 10 && spanMs > 200
+          ? Math.round((rateInfo.totalSamples / (spanMs / 1000)) * 10) / 10
+          : null
 
-      // Active sample: at least 1 channel > 10 (above electronic baseline noise floor 1,4,9)
-      const activeSamples = actionRecords.filter(
-        (r) =>
-          r.p1 > 10 ||
-          r.p2 > 10 ||
-          r.p3 > 10 ||
-          r.p4 > 10 ||
-          r.p5 > 10 ||
-          r.p6 > 10
-      ).length
-
-      const idleSamples = actualActionSamples - activeSamples
-
-      // Time-bin coverage per second
-      const secondBins = new Map<number, number>()
-      for (const r of actionRecords) {
-        if (
-          r.p1 > 10 ||
-          r.p2 > 10 ||
-          r.p3 > 10 ||
-          r.p4 > 10 ||
-          r.p5 > 10 ||
-          r.p6 > 10
-        ) {
-          const sec = Math.floor(r.elapsedMs / 1000)
-          secondBins.set(sec, (secondBins.get(sec) || 0) + 1)
-        }
+      // Determine nominal target rate:
+      // 1) Recorded device frequency in SESSION_START metadata (1000 Hz USB/Sim, 100 Hz BLE)
+      // 2) Otherwise infer from actual EmgRecord density (legacy 200 Hz vs 1000 Hz vs 100 Hz BLE)
+      //    Note: legacy 200 Hz recordings with serial drops can measure ~125-199 Hz, while BLE is ~100 Hz (<=115 Hz).
+      // 3) Default to 1000 Hz for new/empty sessions (5s x 10 reps = 50,000 samples)
+      let nominalSampleRateHz = 1000
+      if (loggedInfo?.expectedHz && loggedInfo.expectedHz > 0) {
+        nominalSampleRateHz = loggedInfo.expectedHz
+      } else if (measuredSampleRateHz !== null) {
+        if (measuredSampleRateHz >= 600) nominalSampleRateHz = 1000
+        else if (measuredSampleRateHz >= 120) nominalSampleRateHz = 200
+        else nominalSampleRateHz = 100
       }
-      // A second is covered if it contains active samples
-      const activeSecondsCovered = secondBins.size
+
+      const targetSamples = targetActionDurationSec * nominalSampleRateHz
+      const rateOk =
+        measuredSampleRateHz === null
+          ? false
+          : measuredSampleRateHz >= nominalSampleRateHz * 0.9 &&
+            measuredSampleRateHz <= nominalSampleRateHz * 1.1
+
+      const agg = actionAggMap.get(session.id)
+      const actualActionSamples = agg?.actualActionSamples ?? 0
+      const activeSamples = agg?.activeSamples ?? 0
+      const idleSamples = actualActionSamples - activeSamples
+      const activeSecondsCovered = agg?.activeSecondsCovered ?? 0
 
       // Completeness percentage (capped at 100%)
       const completenessPct =
@@ -200,6 +269,10 @@ export async function GET(
         status: session.status,
         sessionId: session.id,
         targetActionDurationSec,
+        nominalSampleRateHz,
+        measuredSampleRateHz,
+        rateOk,
+        transport: loggedInfo?.transport ?? null,
         targetSamples,
         actualActionSamples,
         activeSamples,

@@ -3,9 +3,11 @@ import { ensureAdmin } from '@/app/lib/auth'
 import Link from 'next/link'
 import { Hand, BarChart3, CheckCircle2, RotateCw, Layers, Activity } from 'lucide-react'
 import HardwareStatusCard from '@/app/components/admin/HardwareStatusCard'
+import { getServerI18n } from '@/app/lib/i18n-server'
 
 export default async function AdminDashboard() {
   await ensureAdmin()
+  const { t, locale, getGestureLabel } = await getServerI18n()
 
   // Ensure default config exists
   const configCount = await prisma.sessionConfig.count()
@@ -37,28 +39,28 @@ export default async function AdminDashboard() {
 
   const stats = [
     {
-      label: 'Total Gesture',
+      label: t('dashboard.totalGestures'),
       value: gestureCount,
       icon: <Hand strokeWidth={1.5} className="w-8 h-8 opacity-90" />,
       color: 'var(--color-preparation)',
       href: '/admin/gestures',
     },
     {
-      label: 'Total Sesi',
+      label: t('dashboard.totalSessions'),
       value: sessionCount,
       icon: <BarChart3 strokeWidth={1.5} className="w-8 h-8 opacity-90" />,
       color: 'var(--color-accent)',
       href: '/admin/sessions',
     },
     {
-      label: 'Sesi Selesai',
+      label: t('dashboard.completedSessions'),
       value: completedCount,
       icon: <CheckCircle2 strokeWidth={1.5} className="w-8 h-8 opacity-90" />,
       color: 'var(--color-action)',
       href: '/admin/sessions',
     },
     {
-      label: 'Repetisi/Gesture',
+      label: t('dashboard.repsPerGesture'),
       value: activeConfig?.repetitionCount ?? 10,
       icon: <RotateCw strokeWidth={1.5} className="w-8 h-8 opacity-90" />,
       color: 'var(--color-rest)',
@@ -69,9 +71,9 @@ export default async function AdminDashboard() {
   return (
     <div className="space-y-8 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Dashboard</h1>
+        <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{t('dashboard.title')}</h1>
         <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Overview sistem akuisisi data EMG
+          {t('dashboard.subtitle')}
         </p>
       </div>
 
@@ -108,11 +110,11 @@ export default async function AdminDashboard() {
               <Layers size={22} />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-white">Rekap 24 Gesture Partisipan</h3>
-              <p className="text-xs text-white/60">Kelola 12 Sesi Pagi & 12 Sesi Sore serta jeda 4 jam</p>
+              <h3 className="text-base font-extrabold text-white">{t('dashboard.portalTitle')}</h3>
+              <p className="text-xs text-white/60">{t('dashboard.portalDesc')}</p>
             </div>
           </div>
-          <span className="text-xs font-bold text-amber-300">Buka Portal ➔</span>
+          <span className="text-xs font-bold text-amber-300">{t('dashboard.portalCta')}</span>
         </Link>
 
         <Link
@@ -124,11 +126,11 @@ export default async function AdminDashboard() {
               <Activity size={22} />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-white">Audit Kelengkapan Sinyal</h3>
-              <p className="text-xs text-white/60">Cek keaktifan fase ACTION @200Hz seluruh gesture</p>
+              <h3 className="text-base font-extrabold text-white">{t('dashboard.auditTitle')}</h3>
+              <p className="text-xs text-white/60">{t('dashboard.auditDesc')}</p>
             </div>
           </div>
-          <span className="text-xs font-bold text-teal-300">Lihat Audit ➔</span>
+          <span className="text-xs font-bold text-teal-300">{t('dashboard.auditCta')}</span>
         </Link>
       </div>
 
@@ -137,18 +139,18 @@ export default async function AdminDashboard() {
         <div className="glass-card p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Konfigurasi Aktif
+              {t('dashboard.activeConfig')}
             </h2>
             <Link href="/admin/config" className="text-sm" style={{ color: 'var(--color-accent)' }}>
-              Ubah →
+              {t('dashboard.change')}
             </Link>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {[
-              { label: 'Persiapan', value: `${activeConfig.preparationDuration}s`, color: 'var(--color-preparation)' },
-              { label: 'Aksi', value: `${activeConfig.actionDuration}s`, color: 'var(--color-action)' },
-              { label: 'Istirahat', value: `${activeConfig.restDuration}s`, color: 'var(--color-rest)' },
-              { label: 'Repetisi', value: activeConfig.repetitionCount, color: 'var(--color-accent)' },
+              { label: t('phase.preparation'), value: `${activeConfig.preparationDuration}s`, color: 'var(--color-preparation)' },
+              { label: t('phase.action'), value: `${activeConfig.actionDuration}s`, color: 'var(--color-action)' },
+              { label: t('phase.rest'), value: `${activeConfig.restDuration}s`, color: 'var(--color-rest)' },
+              { label: t('phase.repetitions'), value: activeConfig.repetitionCount, color: 'var(--color-accent)' },
             ].map((item) => (
               <div key={item.label} className="text-center p-3 rounded-xl" style={{ background: 'var(--bg-primary)' }}>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{item.label}</p>
@@ -163,18 +165,18 @@ export default async function AdminDashboard() {
       <div className="glass-card p-6">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-            Sesi Terbaru
+            {t('dashboard.recentSessions')}
           </h2>
           <Link href="/admin/sessions" className="text-sm" style={{ color: 'var(--color-accent)' }}>
-            Lihat Semua →
+            {t('dashboard.viewAll')}
           </Link>
         </div>
 
         {recentSessions.length === 0 ? (
           <div className="py-12 text-center">
-            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Belum ada sesi. Mulai sesi pertama Anda.</p>
+            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>{t('dashboard.noSessions')}</p>
             <Link href="/admin/sessions/new" className="btn btn-primary mt-4 inline-flex">
-              Buat Sesi
+              {t('dashboard.createSession')}
             </Link>
           </div>
         ) : (
@@ -182,17 +184,17 @@ export default async function AdminDashboard() {
             <table>
               <thead>
                 <tr>
-                  <th>Gesture</th>
-                  <th>Partisipan</th>
-                  <th>Status</th>
-                  <th>Events</th>
-                  <th>Waktu</th>
+                  <th>{t('dashboard.colGesture')}</th>
+                  <th>{t('dashboard.colParticipant')}</th>
+                  <th>{t('dashboard.colStatus')}</th>
+                  <th>{t('dashboard.colEvents')}</th>
+                  <th>{t('dashboard.colTime')}</th>
                 </tr>
               </thead>
               <tbody>
                 {recentSessions.map((s) => (
                   <tr key={s.id}>
-                    <td style={{ color: 'var(--text-primary)' }}>{s.gesture.label}</td>
+                    <td style={{ color: 'var(--text-primary)' }}>{getGestureLabel(s.gesture.name, s.gesture.label)}</td>
                     <td style={{ color: 'var(--text-secondary)' }}>{s.participantName || '-'}</td>
                     <td>
                       <span className={`badge ${
@@ -200,12 +202,12 @@ export default async function AdminDashboard() {
                         s.status === 'running' ? 'badge-info' :
                         s.status === 'aborted' ? 'badge-danger' : 'badge-neutral'
                       }`}>
-                        {s.status}
+                        {t(`status.${s.status}`)}
                       </span>
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{s._count.events}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                      {new Date(s.createdAt).toLocaleDateString('id-ID', {
+                      {new Date(s.createdAt).toLocaleDateString(locale, {
                         day: 'numeric', month: 'short', year: 'numeric',
                         hour: '2-digit', minute: '2-digit',
                       })}

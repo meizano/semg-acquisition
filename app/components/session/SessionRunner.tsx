@@ -1,11 +1,18 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { PhaseType, SessionEvent } from '@/app/lib/types'
-import { CheckCircle2 } from 'lucide-react'
+import { CheckCircle2, ArrowLeftRight } from 'lucide-react'
+import LiveSignalPlot from '@/app/components/emg/LiveSignalPlot'
+import { useI18n } from '@/app/components/i18n/I18nProvider'
+import LanguageSwitcher from '@/app/components/i18n/LanguageSwitcher'
+import VideoMidThumbnail, { preloadVideoMidThumbnail } from '@/app/components/session/VideoMidThumbnail'
+import SessionSwitcherModal from '@/app/components/session/SessionSwitcherModal'
+import { DEFAULT_REST_MEDIA_URL, isImageMediaUrl } from '@/app/lib/media'
 
 interface SessionData {
   id: string
-  status: 'pending' | 'running' | 'completed' | 'aborted'
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'aborted'
+  startedAt?: string | null
   participantId?: string | null
   participantName: string | null
   gesture: {
@@ -30,10 +37,10 @@ interface SessionData {
 
 const PHASE_COLORS: Record<PhaseType, { bg: string; border: string; glow: string; text: string; label: string }> = {
   PREPARATION: {
-    bg: 'rgba(6, 182, 212, 0.15)',
-    border: 'rgba(6, 182, 212, 0.5)',
-    glow: '0 0 40px rgba(6, 182, 212, 0.25), 0 0 80px rgba(6, 182, 212, 0.1)',
-    text: '#06b6d4',
+    bg: 'rgba(29, 78, 216, 0.34)', // Vivid Royal Blue
+    border: '#2563eb',
+    glow: '0 0 45px rgba(37, 99, 235, 0.5), 0 0 90px rgba(29, 78, 216, 0.28)',
+    text: '#3b82f6',
     label: 'PERSIAPAN',
   },
   ACTION: {
@@ -66,14 +73,26 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(2, '0')}`
 }
 
-export default function SessionRunner({ session }: { session: SessionData }) {
+export default function SessionRunner({
+  session,
+  restMediaUrl = DEFAULT_REST_MEDIA_URL,
+}: {
+  session: SessionData
+  restMediaUrl?: string | null
+}) {
+  const { t, getGestureLabel } = useI18n()
   const { config, gesture } = session
+  const displayGestureLabel = getGestureLabel(gesture.name, gesture.label)
+  const gestureIsImage = isImageMediaUrl(gesture.videoUrl)
+  const restIsImage = isImageMediaUrl(restMediaUrl)
 
   // ── Core session state ─────────────────────────────────────────────────────
   const [phase, setPhase] = useState<PhaseType>('PREPARATION')
   const [repetition, setRepetition] = useState(1)
   const [isRunning, setIsRunning] = useState(false)
+  const [isPaused, setIsPaused] = useState(false)
   const [isFinished, setIsFinished] = useState(false)
+  const [switcherOpen, setSwitcherOpen] = useState(false)
   const [finalAudit, setFinalAudit] = useState<{
     averageActionCompletenessPct: number
     lossPatternTitle: string
@@ -84,8 +103,12 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     online: boolean
     deviceConnected: boolean
     isStreaming: boolean
+    transport: string
+    expectedSampleRateHz: number
     message: string
-  }>({ online: true, deviceConnected: true, isStreaming: true, message: '' })
+  }>({ online: true, deviceConnected: true, isStreaming: true, transport: 'usb', expectedSampleRateHz: 1000, message: '' })
+  const hwStatusRef = useRef(hwStatus)
+  useEffect(() => { hwStatusRef.current = hwStatus }, [hwStatus])
 
   // Poll hardware/bridge status every 2 seconds
   useEffect(() => {
@@ -99,6 +122,8 @@ export default function SessionRunner({ session }: { session: SessionData }) {
             online: !!d.bridgeOnline,
             deviceConnected: !!d.deviceConnected,
             isStreaming: !!d.isStreaming,
+            transport: d.transport || 'usb',
+            expectedSampleRateHz: typeof d.expectedSampleRateHz === 'number' ? d.expectedSampleRateHz : 1000,
             message: d.message || '',
           })
         }
@@ -126,8 +151,53 @@ export default function SessionRunner({ session }: { session: SessionData }) {
   const phaseCountdownPendingRef = useRef(false)
 
   // ── Admin control & connectivity ───────────────────────────────────────────
-  // 'waiting' = poll DB for status=running, 'aborted-remote' = aborted by admin
-  const [screenState, setScreenState] = useState<'waiting' | 'countdown' | 'running' | 'aborted-remote' | 'finished'>('waiting')
+  // 'waiting' = poll DB for status=running, 'aborted-remote' = aborted by admin,
+  // 'cancelled-remote' = cancelled & removed by admin
+  const [screenState, setScreenState] = useState<'waiting' | 'countdown' | 'running' | 'aborted-remote' | 'cancelled-remote' | 'finished'>('waiting')
+
+  // Preload mid-video thumbnail AND load both MP4s into in-RAM blob: URLs while
+  // on the Waiting screen. Eliminates faststart=False moov seeks, HTTP Range
+  // contention with 1000 Hz EMG uploads, and first-run buffering stalls.
+  const [gestureBlobUrl, setGestureBlobUrl] = useState<string | null>(null)
+  const [relaxBlobUrl, setRelaxBlobUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    preloadVideoMidThumbnail(gesture.videoUrl)
+
+    let cancelled = false
+    let gObjUrl: string | null = null
+    let rObjUrl: string | null = null
+    const ctrl = new AbortController()
+
+    if (gesture.videoUrl && !gestureIsImage) {
+      fetch(gesture.videoUrl, { signal: ctrl.signal })
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((blob) => {
+          if (cancelled || !blob) return
+          gObjUrl = URL.createObjectURL(blob)
+          setGestureBlobUrl(gObjUrl)
+        })
+        .catch(() => {})
+    }
+
+    if (restMediaUrl && !restIsImage) {
+      fetch(restMediaUrl, { signal: ctrl.signal })
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((blob) => {
+          if (cancelled || !blob) return
+          rObjUrl = URL.createObjectURL(blob)
+          setRelaxBlobUrl(rObjUrl)
+        })
+        .catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+      ctrl.abort()
+      if (gObjUrl) URL.revokeObjectURL(gObjUrl)
+      if (rObjUrl) URL.revokeObjectURL(rObjUrl)
+    }
+  }, [gesture.videoUrl, gestureIsImage, restMediaUrl, restIsImage])
 
   // ── Refs ───────────────────────────────────────────────────────────────────
   const eventsRef = useRef<SessionEvent[]>([])
@@ -135,12 +205,19 @@ export default function SessionRunner({ session }: { session: SessionData }) {
   const phaseStartRef = useRef<number>(0)
   const rafRef = useRef<number>(0)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const relaxVideoRef = useRef<HTMLVideoElement>(null)
   const [relaxVideoError, setRelaxVideoError] = useState(false)
+  const [videoPlayBlocked, setVideoPlayBlocked] = useState(false)
   const sessionStartedRef = useRef(false) // prevent double-start on re-render
   const repetitionRef = useRef(1) // mirror of repetition state, readable in callbacks without stale closure
+  const phaseRef = useRef<PhaseType>('PREPARATION')
+  const isPausedRef = useRef(false)
+  const startedAtRef = useRef<string | null>(session.startedAt ?? null)
   const lastReportedPhaseRef = useRef<PhaseType | null>(null)
   const lastPhaseReportTimeRef = useRef(0)
+
+  useEffect(() => {
+    phaseRef.current = phase
+  }, [phase])
 
   // Direct DOM refs for timer & progress updates (avoids React re-render thrashing at 60fps)
   const timerBigRef = useRef<HTMLParagraphElement>(null)
@@ -225,6 +302,44 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     fetch(`${BRIDGE_BASE_URL}/session/end`, { method: 'POST' }).catch(() => {})
   }, [])
 
+  const ensureVideoPlaying = useCallback((el: HTMLVideoElement | null, resetToStart = false) => {
+    if (!el) return
+    el.defaultMuted = true
+    el.muted = true
+    el.playsInline = true
+    el.loop = true
+    if (resetToStart && el.readyState >= 2) {
+      try {
+        el.currentTime = 0
+      } catch {
+        // ignore seek error while still buffering
+      }
+    }
+    const p = el.play()
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        setVideoPlayBlocked(false)
+      }).catch((err: unknown) => {
+        const name = err instanceof Error ? err.name : ''
+        if (name === 'NotAllowedError') {
+          setVideoPlayBlocked(true)
+        }
+      })
+    }
+  }, [])
+
+  const notifyBridgeSessionPause = useCallback(() => {
+    fetch(`${BRIDGE_BASE_URL}/session/pause`, { method: 'POST' }).catch(() => {})
+  }, [])
+
+  const notifyBridgeSessionResume = useCallback((resumePhase: PhaseType) => {
+    fetch(`${BRIDGE_BASE_URL}/session/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, phase: resumePhase }),
+    }).catch(() => {})
+  }, [session.id])
+
   // Flush events to server
   const flushEvents = useCallback(async () => {
     if (eventsRef.current.length === 0) return
@@ -285,7 +400,7 @@ export default function SessionRunner({ session }: { session: SessionData }) {
 
   // ── Phase transition countdown (PREP → ACTION) ─────────────────────────────
   useEffect(() => {
-    if (phaseCountdown === null) return
+    if (phaseCountdown === null || isPaused) return
 
     if (phaseCountdown === 0) {
       // Countdown done — transition to ACTION
@@ -302,18 +417,12 @@ export default function SessionRunner({ session }: { session: SessionData }) {
       reportPhaseToBridge('ACTION')
       // Log with current repetition value via ref (safe from stale closure)
       logEvent('PHASE_ACTION', repetitionRef.current, { phaseDuration: config.actionDuration })
-
-      // Play video when ACTION starts
-      if (videoRef.current) {
-        videoRef.current.currentTime = 0
-        videoRef.current.play().catch(() => {})
-      }
       return
     }
 
     const timer = setTimeout(() => setPhaseCountdown(c => (c !== null ? c - 1 : null)), 1000)
     return () => clearTimeout(timer)
-  }, [phaseCountdown, config.actionDuration, logEvent, reportPhaseToBridge])
+  }, [phaseCountdown, isPaused, config.actionDuration, logEvent, reportPhaseToBridge])
 
   // ── Main timer loop ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -328,8 +437,8 @@ export default function SessionRunner({ session }: { session: SessionData }) {
       const frameDelta = now - lastFrameTime
       lastFrameTime = now
 
-      // Freeze during phase countdown (PREP -> ACTION transition)
-      if (phaseCountdownPendingRef.current) {
+      // Freeze during phase countdown (PREP -> ACTION transition) or admin pause
+      if (phaseCountdownPendingRef.current || isPausedRef.current) {
         phaseStartRef.current += frameDelta
         rafRef.current = requestAnimationFrame(tick)
         return
@@ -385,34 +494,150 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     return () => clearInterval(interval)
   }, [isRunning, flushEvents])
 
+  // ── Reset local runner state cleanly (used when researcher clicks Restart) ─
+  const resetRunnerState = useCallback(() => {
+    cancelAnimationFrame(rafRef.current)
+    eventsRef.current = []
+    phaseCountdownPendingRef.current = false
+    isPausedRef.current = false
+    sessionStartedRef.current = false
+    repetitionRef.current = 1
+    phaseRef.current = 'PREPARATION'
+    lastReportedPhaseRef.current = null
+    timeRemainingRef.current = config.preparationDuration
+    setPhase('PREPARATION')
+    setRepetition(1)
+    setIsRunning(false)
+    setIsPaused(false)
+    setIsFinished(false)
+    setStartCountdown(null)
+    setPhaseCountdown(null)
+    setFinalAudit(null)
+    if (videoRef.current) {
+      videoRef.current.pause()
+      videoRef.current.currentTime = 0
+    }
+  }, [config.preparationDuration])
+
   // ── Poll session status from DB (admin control) ────────────────────────────
-  // While waiting: detect when admin starts (status → running)
-  // While running: detect when admin aborts (status → aborted)
+  // Detects: Start, Pause, Continue, Restart, Abort, Cancel (404), and
+  // Researcher switching to a different gesture in the sequence.
   useEffect(() => {
-    if (screenState === 'finished' || screenState === 'aborted-remote') return
+    if (screenState === 'cancelled-remote') return
 
     let cancelled = false
 
     const pollStatus = async () => {
       try {
-        const res = await fetch(`/api/sessions/${session.id}`, {
+        const res = await fetch(`/api/sessions/${session.id}?lite=1`, {
           headers: { 'Cache-Control': 'no-store' },
         })
-        if (!res.ok || cancelled) return
-        const data = await res.json() as { status: string }
+        if (cancelled) return
+        if (res.status === 404) {
+          // Admin cancelled & removed this session
+          cancelled = true
+          cancelAnimationFrame(rafRef.current)
+          setStartCountdown(null)
+          setPhaseCountdown(null)
+          setIsRunning(false)
+          setIsPaused(false)
+          isPausedRef.current = false
+          setScreenState('cancelled-remote')
+          notifyBridgeSessionEnd()
+          return
+        }
+        if (!res.ok) return
+        const data = (await res.json()) as {
+          status: string
+          startedAt?: string | null
+          activeControlledSessionId?: string | null
+        }
+
+        // Auto-follow when researcher switches to Previous / Selected Gesture
+        if (
+          data.activeControlledSessionId &&
+          data.activeControlledSessionId !== session.id &&
+          (screenState === 'waiting' || screenState === 'finished' || screenState === 'aborted-remote')
+        ) {
+          cancelled = true
+          window.location.href = `/session/${data.activeControlledSessionId}`
+          return
+        }
+
+        const serverStartedAt = data.startedAt ?? null
+
+        // Detect Restart to pending (from running, countdown, finished, or aborted)
+        if (data.status === 'pending' && screenState !== 'waiting') {
+          startedAtRef.current = null
+          resetRunnerState()
+          setScreenState('waiting')
+          return
+        }
+
+        // Detect Restart-Now (status is running with a brand-new startedAt timestamp)
+        if (
+          data.status === 'running' &&
+          serverStartedAt &&
+          startedAtRef.current &&
+          serverStartedAt !== startedAtRef.current &&
+          screenState !== 'waiting'
+        ) {
+          startedAtRef.current = serverStartedAt
+          resetRunnerState()
+          sessionStartedRef.current = true
+          setScreenState('countdown')
+          setStartCountdown(3)
+          return
+        }
+
+        // Detect Restart-Now from finished / aborted ONLY when server has a BRAND-NEW startedAt
+        // (prevents race condition right after completion before PATCH status=completed finishes!)
+        if (
+          data.status === 'running' &&
+          serverStartedAt &&
+          serverStartedAt !== startedAtRef.current &&
+          (screenState === 'finished' || screenState === 'aborted-remote')
+        ) {
+          startedAtRef.current = serverStartedAt
+          resetRunnerState()
+          sessionStartedRef.current = true
+          setScreenState('countdown')
+          setStartCountdown(3)
+          return
+        }
 
         if (screenState === 'waiting' && data.status === 'running') {
           // Admin started the session — begin pre-start countdown
+          startedAtRef.current = serverStartedAt
           if (!sessionStartedRef.current) {
             sessionStartedRef.current = true
             setScreenState('countdown')
             setStartCountdown(3)
           }
-        } else if (screenState === 'running' && data.status === 'aborted') {
+        } else if (screenState === 'running' && data.status === 'paused' && !isPausedRef.current) {
+          // Admin paused the session
+          isPausedRef.current = true
+          setIsPaused(true)
+          logEvent('SESSION_PAUSE', repetitionRef.current, { phase: phaseRef.current })
+          notifyBridgeSessionPause()
+          flushEvents()
+          videoRef.current?.pause()
+        } else if (screenState === 'running' && data.status === 'running' && isPausedRef.current) {
+          // Admin resumed the session
+          isPausedRef.current = false
+          setIsPaused(false)
+          logEvent('SESSION_RESUME', repetitionRef.current, { phase: phaseRef.current })
+          notifyBridgeSessionResume(phaseRef.current)
+          ensureVideoPlaying(videoRef.current, false)
+        } else if ((screenState === 'running' || screenState === 'countdown') && data.status === 'aborted') {
           // Admin aborted — stop session immediately
           cancelled = true
           cancelAnimationFrame(rafRef.current)
+          setStartCountdown(null)
+          setPhaseCountdown(null)
           setIsRunning(false)
+          setIsPaused(false)
+          isPausedRef.current = false
           setScreenState('aborted-remote')
           notifyBridgeSessionEnd()
           flushEvents()
@@ -423,7 +648,16 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     pollStatus()
     const interval = setInterval(pollStatus, 1500)
     return () => { cancelled = true; clearInterval(interval) }
-  }, [screenState, session.id, flushEvents, notifyBridgeSessionEnd])
+  }, [
+    screenState,
+    session.id,
+    flushEvents,
+    notifyBridgeSessionEnd,
+    notifyBridgeSessionPause,
+    notifyBridgeSessionResume,
+    logEvent,
+    resetRunnerState,
+  ])
 
   // ── Pre-start countdown (3,2,1 → GO!) ─────────────────────────────────────
   useEffect(() => {
@@ -439,41 +673,111 @@ export default function SessionRunner({ session }: { session: SessionData }) {
       if (timerSmallRef.current) timerSmallRef.current.textContent = formatTime(config.preparationDuration)
       if (phaseProgressBarRef.current) phaseProgressBarRef.current.style.width = '0%'
 
-      logEvent('SESSION_START', 1)
+      logEvent('SESSION_START', 1, {
+        transport: hwStatusRef.current.transport,
+        expectedSampleRateHz: hwStatusRef.current.expectedSampleRateHz,
+      })
       logEvent('REPETITION_START', 1)
       logEvent('PHASE_PREPARATION', 1, { phaseDuration: config.preparationDuration })
       notifyBridgeSessionStart()
       reportPhaseToBridge('PREPARATION')
-
-      // Video starts during PREPARATION, not ACTION
-      // Autoplay on first PREP
-      if (videoRef.current) {
-        videoRef.current.currentTime = 0
-        videoRef.current.play().catch(() => {})
-      }
       return
     }
     const timer = setTimeout(() => setStartCountdown(c => (c !== null ? c - 1 : null)), 1000)
     return () => clearTimeout(timer)
   }, [startCountdown, config.preparationDuration, logEvent, notifyBridgeSessionStart, reportPhaseToBridge])
 
-  // ── Auto-play video after remounts ────────────────────────────────────────
+  // ── Single always-visible video playback controller + watchdog ─────────────
+  // Because the active <video> reads from an in-RAM blob: URL and is never
+  // hidden at opacity: 0, Chrome decodes & plays immediately on Rep 1 frame 1.
   useEffect(() => {
-    if (screenState === 'running' && phaseCountdown === null && phase !== 'REST') {
-      if (videoRef.current) {
-        videoRef.current.play().catch(() => {})
-      }
-    }
-  }, [screenState, phaseCountdown, phase, repetition])
+    if (screenState !== 'running') return
 
-  useEffect(() => {
-    if (screenState === 'running' && phase === 'REST') {
-      if (relaxVideoRef.current && !relaxVideoError) {
-        relaxVideoRef.current.currentTime = 0
-        relaxVideoRef.current.play().catch(() => {})
-      }
+    const el = videoRef.current
+    if (isPaused || phaseCountdown !== null) {
+      el?.pause()
+      return
     }
-  }, [screenState, phase, relaxVideoError])
+
+    const rafId = requestAnimationFrame(() => {
+      ensureVideoPlaying(videoRef.current, false)
+    })
+
+    const watchdog = setInterval(() => {
+      const cur = videoRef.current
+      if (cur && cur.paused && cur.readyState >= 2) {
+        ensureVideoPlaying(cur, false)
+      }
+    }, 500)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      clearInterval(watchdog)
+    }
+  }, [screenState, isPaused, phaseCountdown, phase, repetition, gestureBlobUrl, relaxBlobUrl, ensureVideoPlaying])
+
+  // ── Report live participant screen status to Researcher Control Panel ──────
+  useEffect(() => {
+    const pushState = () => {
+      const activeIsImage =
+        phaseRef.current === 'REST'
+          ? Boolean(restMediaUrl && restIsImage && !relaxVideoError)
+          : Boolean(gesture.videoUrl && gestureIsImage)
+      const activeVideo = videoRef.current
+      const videoPlaying = activeIsImage
+        ? screenState === 'running' && !isPaused && phaseCountdown === null
+        : Boolean(activeVideo && !activeVideo.paused && activeVideo.readyState >= 2)
+      const effectiveScreen =
+        screenState === 'running' && isPaused
+          ? 'paused'
+          : screenState === 'running' && phaseCountdown !== null
+          ? 'countdown'
+          : screenState
+      const countdownValue =
+        screenState === 'countdown'
+          ? startCountdown
+          : phaseCountdown !== null
+          ? phaseCountdown
+          : null
+      const countdownKind =
+        screenState === 'countdown'
+          ? 'start'
+          : phaseCountdown !== null
+          ? 'action'
+          : null
+
+      fetch(`/api/sessions/${session.id}/live-state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          screenState: effectiveScreen,
+          phase: screenState === 'running' ? phaseRef.current : null,
+          repetition: repetitionRef.current,
+          totalRepetitions: config.repetitionCount,
+          timeRemainingSec: Math.round(timeRemainingRef.current * 10) / 10,
+          phaseDurationSec: getPhaseDuration(phaseRef.current),
+          countdownValue,
+          countdownKind,
+          videoPlaying,
+        }),
+      }).catch(() => {})
+    }
+
+    pushState()
+    const intervalMs = screenState === 'running' ? 500 : 1500
+    const id = setInterval(pushState, intervalMs)
+    return () => clearInterval(id)
+  }, [
+    session.id,
+    screenState,
+    isPaused,
+    phase,
+    repetition,
+    startCountdown,
+    phaseCountdown,
+    config.repetitionCount,
+    getPhaseDuration,
+  ])
 
   // ── Fetch Final Audit when session or sequence completes ─────────────────
   useEffect(() => {
@@ -521,12 +825,36 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     : 1 + ((repetition - 1) * 2) + (phase === 'ACTION' ? 0 : 1)
   const totalProgress = (completedPhases / totalPhases) * 100
   const phaseStyle = PHASE_COLORS[phase]
+  const phaseBannerLabel =
+    phase === 'PREPARATION'
+      ? t('phase.bannerPrep')
+      : phase === 'ACTION'
+      ? t('phase.bannerAction')
+      : t('phase.bannerRest')
+
+  const switcherModal = (
+    <SessionSwitcherModal
+      open={switcherOpen}
+      currentSessionId={session.id}
+      onClose={() => setSwitcherOpen(false)}
+      onBeforeSwitch={() => {
+        if (isRunning) {
+          cancelAnimationFrame(rafRef.current)
+          notifyBridgeSessionEnd()
+        }
+      }}
+    />
+  )
 
   // ── SCREEN: Waiting for admin ──────────────────────────────────────────────
   if (screenState === 'waiting') {
     return (
-      <div className="fixed inset-0 flex items-center justify-center p-4" style={{ background: 'var(--bg-primary)' }}>
-        <div className="text-center glass-card p-10 max-w-lg w-full animate-fade-in border border-white/20 shadow-2xl">
+      <div className="fixed inset-0 flex items-center justify-center p-4 overflow-y-auto" style={{ background: 'var(--bg-primary)' }}>
+        {switcherModal}
+        <div className="fixed top-4 right-4 z-30">
+          <LanguageSwitcher compact />
+        </div>
+        <div className="text-center glass-card p-7 max-w-2xl w-full my-auto animate-fade-in border border-white/20 shadow-2xl">
           {/* Animated pulse ring */}
           <div className="relative w-24 h-24 mx-auto mb-6">
             <div
@@ -544,23 +872,46 @@ export default function SessionRunner({ session }: { session: SessionData }) {
           </div>
 
           <h1 className="text-3xl font-extrabold mb-1 text-white">
-            Layar Partisipan
+            {t('runner.participantScreen')}
           </h1>
           <p className="text-xl font-bold mb-3 text-teal-300">
-            {gesture.label}
+            {displayGestureLabel}
           </p>
 
-          {session.sequence && (
-            <div className="inline-block px-4 py-1 rounded-full bg-teal-500/20 border border-teal-400/40 text-sm font-bold text-white mb-4">
-              🎯 Gesture {session.sequence.currentGestureIndex} dari {session.sequence.totalGestures}
+          <div className="flex items-center justify-center gap-2 flex-wrap mb-4">
+            {session.sequence && (
+              <div className="inline-block px-4 py-1 rounded-full bg-teal-500/20 border border-teal-400/40 text-sm font-bold text-white">
+                🎯 {t('controller.gestureOf', { current: session.sequence.currentGestureIndex, total: session.sequence.totalGestures })}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setSwitcherOpen(true)}
+              title={t('switcher.clickHint')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white/10 hover:bg-teal-500/20 border border-white/20 hover:border-teal-400/50 text-xs font-bold text-white transition-all cursor-pointer"
+            >
+              <span className="text-white/75 uppercase tracking-wider">{t('runner.sessionId')}:</span>
+              <span className="font-mono text-teal-300">{session.id}</span>
+              <ArrowLeftRight className="w-3.5 h-3.5 text-teal-300/80" />
+            </button>
+          </div>
+
+          {gesture.videoUrl && (
+            <div className="mb-5">
+              <VideoMidThumbnail
+                videoUrl={gesture.videoUrl}
+                alt={displayGestureLabel}
+                badgeText={t('runner.gesturePreviewBadge')}
+                className="w-full max-w-sm"
+              />
             </div>
           )}
 
           {(session.participantName || session.participantId) && (
             <div className="bg-white/10 rounded-xl px-5 py-3 mb-6 border border-white/15">
-              <span className="text-xs uppercase tracking-wider font-bold text-white/80 block mb-0.5">Partisipan</span>
+              <span className="text-xs uppercase tracking-wider font-bold text-white/80 block mb-0.5">{t('runner.participant')}</span>
               <div className="flex items-center justify-center gap-2 flex-wrap">
-                <span className="text-lg font-extrabold text-white">{session.participantName || 'Tanpa Nama'}</span>
+                <span className="text-lg font-extrabold text-white">{session.participantName || t('runner.noName')}</span>
                 {session.participantId && (
                   <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-teal-500/20 text-teal-300 border border-teal-500/30">
                     ID: {session.participantId}
@@ -575,12 +926,10 @@ export default function SessionRunner({ session }: { session: SessionData }) {
             <div className="p-4 rounded-xl bg-rose-500/20 border-2 border-rose-500/60 text-left mb-5 animate-pulse">
               <div className="flex items-center gap-2 text-rose-300 font-black text-sm uppercase">
                 <span>⚠️</span>
-                <span>Alat EMG Belum Terdeteksi</span>
+                <span>{t('runner.hwNotDetected')}</span>
               </div>
               <p className="text-xs text-white/90 mt-1 font-medium leading-relaxed">
-                {hwStatus.online
-                  ? 'Alat sEMG dalam keadaan mati atau kabel USB belum terhubung. Nyalakan alat sebelum admin memulai sesi agar data terekam!'
-                  : 'Python bridge (emg_bridge.py) belum aktif. Jalankan python emg_bridge.py di terminal.'}
+                {hwStatus.online ? t('runner.hwOffDesc') : t('runner.bridgeOffDesc')}
               </p>
             </div>
           )}
@@ -590,19 +939,28 @@ export default function SessionRunner({ session }: { session: SessionData }) {
             style={{ background: 'rgba(6,182,212,0.12)', border: '1px solid rgba(6,182,212,0.4)' }}
           >
             <p className="text-base font-bold text-cyan-300">
-              ⏳ Menunggu admin memulai sesi...
+              {t('runner.waitingAdmin')}
             </p>
             <p className="text-xs mt-1 font-semibold text-white/90">
-              Jangan tutup halaman ini. Sesi akan otomatis dimulai saat admin menekan tombol Mulai.
+              {t('runner.waitingHint')}
             </p>
+          </div>
+
+          <div className="mb-5 text-left">
+            <LiveSignalPlot
+              mode="compact"
+              defaultView="amp"
+              title={t('runner.liveWaitingTitle')}
+              collapsible
+            />
           </div>
 
           <div className="grid grid-cols-4 gap-3">
             {[
-              { label: 'Persiapan', value: `${config.preparationDuration}s`, color: 'var(--color-preparation)' },
-              { label: 'Aksi', value: `${config.actionDuration}s`, color: 'var(--color-action)' },
-              { label: 'Istirahat', value: `${config.restDuration}s`, color: 'var(--color-rest)' },
-              { label: 'Repetisi', value: `${config.repetitionCount}×`, color: 'var(--color-accent)' },
+              { label: t('phase.preparation'), value: `${config.preparationDuration}s`, color: 'var(--color-preparation)' },
+              { label: t('phase.action'), value: `${config.actionDuration}s`, color: 'var(--color-action)' },
+              { label: t('phase.rest'), value: `${config.restDuration}s`, color: 'var(--color-rest)' },
+              { label: t('phase.repetitions'), value: `${config.repetitionCount}×`, color: 'var(--color-accent)' },
             ].map(item => (
               <div key={item.label} className="p-3 rounded-xl border border-white/10" style={{ background: 'rgba(0,0,0,0.4)' }}>
                 <p className="text-xs font-bold text-white/80">{item.label}</p>
@@ -615,21 +973,64 @@ export default function SessionRunner({ session }: { session: SessionData }) {
     )
   }
 
+  // ── SCREEN: Cancelled & removed by admin ──────────────────────────────────
+  if (screenState === 'cancelled-remote') {
+    return (
+      <div className="fixed inset-0 flex items-center justify-center z-50 p-4" style={{ background: 'var(--bg-primary)' }}>
+        {switcherModal}
+        <div className="text-center glass-card p-10 max-w-md w-full animate-slide-up border border-amber-500/35">
+          <div className="text-6xl mb-4">🚫</div>
+          <h1 className="text-2xl font-extrabold mb-2 text-amber-400">
+            {t('runner.cancelledTitle')}
+          </h1>
+          <p className="text-sm font-semibold mb-6" style={{ color: 'var(--text-secondary)' }}>
+            {t('runner.cancelledDesc')}
+          </p>
+          <button
+            type="button"
+            onClick={() => setSwitcherOpen(true)}
+            title={t('switcher.clickHint')}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold mb-6 transition-all cursor-pointer"
+            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-default)', color: 'var(--color-accent)' }}
+          >
+            <span>{t('runner.sessionId')}: {session.id}</span>
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+          </button>
+          <div className="flex items-center justify-center gap-3">
+            <a href="/session" className="btn btn-primary text-sm px-5 py-2.5">
+              {t('runner.waitNextSession')}
+            </a>
+            <a href="/" className="btn btn-secondary text-sm px-4 py-2.5">
+              {t('login.backHome')}
+            </a>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // ── SCREEN: Aborted by admin ───────────────────────────────────────────────
   if (screenState === 'aborted-remote') {
     return (
       <div className="fixed inset-0 flex items-center justify-center z-50 p-4" style={{ background: 'var(--bg-primary)' }}>
+        {switcherModal}
         <div className="text-center glass-card p-10 max-w-md w-full animate-slide-up border border-red-500/30">
           <div className="text-6xl mb-4">🛑</div>
           <h1 className="text-2xl font-extrabold mb-2 text-red-400">
-            Sesi Dihentikan
+            {t('runner.abortedTitle')}
           </h1>
           <p className="text-sm font-semibold mb-6 text-white">
-            Admin telah menghentikan sesi ini. Tunggu instruksi selanjutnya.
+            {t('runner.abortedDesc')}
           </p>
-          <p className="text-xs font-mono font-bold text-white/80">
-            Sesi: {session.id}
-          </p>
+          <button
+            type="button"
+            onClick={() => setSwitcherOpen(true)}
+            title={t('switcher.clickHint')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-teal-500/20 border border-white/20 hover:border-teal-400/50 text-xs font-mono font-bold text-teal-300 transition-all cursor-pointer"
+          >
+            <span>{t('runner.sessionId')}: {session.id}</span>
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     )
@@ -639,15 +1040,16 @@ export default function SessionRunner({ session }: { session: SessionData }) {
   if (screenState === 'finished') {
     return (
       <div className="fixed inset-0 flex items-center justify-center z-50 p-4" style={{ background: 'var(--bg-primary)' }}>
+        {switcherModal}
         <div className="text-center glass-card p-10 max-w-lg w-full animate-slide-up border-2 border-emerald-500/40 shadow-2xl">
           <div className="text-6xl mb-3">✅</div>
           <h1 className="text-3xl font-black mb-4 text-white">
-            Sesi Selesai!
+            {t('runner.finishedTitle')}
           </h1>
 
           <div className="bg-white/5 rounded-2xl p-5 mb-6 text-left space-y-3.5 border border-white/15">
             <div className="flex justify-between items-center pb-2.5 border-b border-white/10">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/80">Partisipan</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.participant')}</span>
               <div className="flex items-center gap-2">
                 <span className="text-lg font-extrabold text-white">{session.participantName || '-'}</span>
                 {session.participantId && (
@@ -659,29 +1061,40 @@ export default function SessionRunner({ session }: { session: SessionData }) {
             </div>
 
             <div className="flex justify-between items-center pb-2.5 border-b border-white/10">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/80">ID Sesi</span>
-              <span className="font-mono text-sm font-bold text-teal-300">{session.id}</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.sessionId')}</span>
+              <button
+                type="button"
+                onClick={() => setSwitcherOpen(true)}
+                title={t('switcher.clickHint')}
+                className="inline-flex items-center gap-1.5 font-mono text-sm font-bold text-teal-300 hover:underline cursor-pointer"
+              >
+                <span>{session.id}</span>
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <div className="flex justify-between items-center pb-2.5 border-b border-white/10">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/80">Gesture Selesai</span>
-              <span className="text-base font-extrabold text-white">{gesture.label}</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.completedGesture')}</span>
+              <span className="text-base font-extrabold text-white">{displayGestureLabel}</span>
             </div>
 
             <div className="flex justify-between items-center pb-2.5 border-b border-white/10">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/80">Jumlah Repetisi</span>
-              <span className="text-base font-bold text-white">{config.repetitionCount} Repetisi</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.repCount')}</span>
+              <span className="text-base font-bold text-white">{config.repetitionCount}×</span>
             </div>
 
             {session.sequence && (
               <div className="pt-1 flex justify-between items-center">
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                  {session.sequence.totalGestures === 1 ? 'Cakupan Sesi' : 'Progres Gesture Lengkap'}
+                  {t('controller.sequence')}
                 </span>
                 <span className="text-base font-black text-white">
                   {session.sequence.totalGestures === 1
-                    ? `1 Gesture (${gesture.label})`
-                    : `${session.sequence.currentGestureIndex} dari ${session.sequence.totalGestures} Gesture`}
+                    ? `1 (${displayGestureLabel})`
+                    : t('controller.gestureOf', {
+                        current: session.sequence.currentGestureIndex,
+                        total: session.sequence.totalGestures,
+                      })}
                 </span>
               </div>
             )}
@@ -694,26 +1107,19 @@ export default function SessionRunner({ session }: { session: SessionData }) {
               }}
               className="btn btn-primary w-full py-4 text-base font-extrabold flex items-center justify-center gap-2 shadow-xl hover:scale-105 transition-all text-white"
             >
-              Lanjut ke Gesture Berikutnya →
+              {t('runner.nextGesture')}
             </button>
           ) : (
             <div className="rounded-2xl p-5 bg-gradient-to-b from-emerald-500/20 to-black/50 border-2 border-emerald-500/40 text-left space-y-3 shadow-2xl">
               <div className="flex items-center gap-2 text-emerald-400 font-black text-sm uppercase tracking-wider">
                 <CheckCircle2 size={20} />
-                {session.sequence && session.sequence.totalGestures > 1
-                  ? `RANGKAIAN ${session.sequence.totalGestures} GESTURE SELESAI`
-                  : 'SESI 1 GESTURE SELESAI'}
+                {t('runner.finishedTitle')}
               </div>
-              <p className="text-xs text-white/90 font-medium">
-                {session.sequence && session.sequence.totalGestures > 1
-                  ? 'Terima kasih telah menyelesaikan seluruh rangkaian pengambilan data sEMG.'
-                  : `Pengambilan data untuk gesture ${gesture.label} telah selesai direkam.`}
-              </p>
 
               {auditLoading && (
                 <div className="flex items-center gap-2 text-xs text-teal-300 py-1.5 font-bold">
                   <div className="animate-spin w-3.5 h-3.5 border-2 border-teal-300 border-t-transparent rounded-full" />
-                  Menganalisis kontinuitas sinyal fase ACTION (@200Hz)...
+                  {t('signalModal.loading')}
                 </div>
               )}
 
@@ -721,9 +1127,7 @@ export default function SessionRunner({ session }: { session: SessionData }) {
                 <div className="pt-2 border-t border-white/15 space-y-2">
                   <div className="flex justify-between items-center">
                     <span className="text-xs font-extrabold text-white/80 uppercase">
-                      {session.sequence?.totalGestures === 1
-                        ? 'Keaktifan Sinyal ACTION'
-                        : 'Rata-Rata Keaktifan ACTION'}
+                      {t('audit.actionAvgCard')}
                     </span>
                     <span className="text-xl font-black text-teal-300 font-mono">
                       {finalAudit.averageActionCompletenessPct}%
@@ -742,7 +1146,7 @@ export default function SessionRunner({ session }: { session: SessionData }) {
                 rel="noopener noreferrer"
                 className="btn btn-secondary w-full py-3 text-xs font-extrabold flex items-center justify-center gap-1.5 text-teal-300 border border-teal-500/30 hover:border-teal-400 mt-2"
               >
-                Lihat Detail Lengkap di Dashboard Audit ➔
+                {t('runner.viewAudit')}
               </a>
             </div>
           )}
@@ -778,7 +1182,7 @@ export default function SessionRunner({ session }: { session: SessionData }) {
                 <>
                   1
                   <span className="text-white/80 font-bold text-xs ml-1">
-                    / 1 (Tunggal)
+                    / 1
                   </span>
                 </>
               )}
@@ -788,8 +1192,8 @@ export default function SessionRunner({ session }: { session: SessionData }) {
           {/* Participant Name & ID (top left of screen) */}
           {(session.participantName || session.participantId) && (
             <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-white/10 border border-white/15">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/80">Partisipan:</span>
-              <span className="text-base font-extrabold text-white">{session.participantName || 'Tanpa Nama'}</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.participant')}:</span>
+              <span className="text-base font-extrabold text-white">{session.participantName || t('runner.noName')}</span>
               {session.participantId && (
                 <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-teal-500/20 text-teal-300 border border-teal-500/30">
                   ID: {session.participantId}
@@ -799,8 +1203,9 @@ export default function SessionRunner({ session }: { session: SessionData }) {
           )}
         </div>
 
-        {/* Right: Hardware Status Indicator & Sesi ID */}
+        {/* Right: Language, Hardware Status Indicator & Sesi ID */}
         <div className="flex items-center gap-2.5">
+          <LanguageSwitcher compact />
           {/* Live Hardware Status Pill */}
           <div
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all shadow-md ${
@@ -823,35 +1228,39 @@ export default function SessionRunner({ session }: { session: SessionData }) {
             />
             <span>
               {hwStatus.isStreaming
-                ? 'Alat Merekam'
+                ? t('runner.hwRecording')
                 : hwStatus.deviceConnected
-                ? 'Alat Terhubung'
+                ? t('runner.hwConnected')
                 : hwStatus.online
-                ? 'Alat Terputus!'
-                : 'Bridge Offline'}
+                ? t('runner.hwDisconnected')
+                : t('live.bridgeOffline')}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/10 border border-white/15">
-            <span className="text-xs font-bold uppercase tracking-wider text-white/80">Sesi:</span>
-            <span className="font-mono text-sm font-black text-teal-300">{session.id.slice(-8)}</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => setSwitcherOpen(true)}
+            title={t('switcher.clickHint')}
+            className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500/25 border border-white/15 hover:border-teal-400/50 transition-all cursor-pointer"
+          >
+            <span className="text-xs font-bold uppercase tracking-wider text-white/80">{t('runner.sessionId')}:</span>
+            <span className="font-mono text-xs sm:text-sm font-black text-teal-300">{session.id}</span>
+            <ArrowLeftRight className="w-3.5 h-3.5 text-teal-300/80" />
+          </button>
         </div>
       </div>
 
-      {/* Disconnect Alert Banner while running */}
+      {/* Disconnect Alert Banner while running (floating overlay — zero layout shift) */}
       {(!hwStatus.deviceConnected || !hwStatus.online) && (
-        <div className="mx-6 my-2 p-3 rounded-xl bg-rose-600/90 border-2 border-rose-300 text-white flex items-center justify-between shadow-2xl z-30 animate-pulse">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 w-[calc(100%-3rem)] max-w-3xl p-3 rounded-xl bg-rose-600/95 border-2 border-rose-300 text-white flex items-center justify-between shadow-2xl z-40 animate-pulse">
           <div className="flex items-center gap-3">
             <span className="text-2xl">⚠️</span>
             <div>
               <strong className="block text-sm font-black uppercase tracking-wider text-white">
-                PERINGATAN: ALAT EMG MATI / TIDAK TERDETEKSI!
+                {t('runner.hwWarningTitle')}
               </strong>
               <span className="text-xs text-rose-100 font-semibold">
-                {hwStatus.online
-                  ? 'Alat sEMG terputus dari USB atau baterai/daya mati. Segera periksa koneksi alat agar data terekam!'
-                  : 'Python bridge (emg_bridge.py) belum aktif. Data sensor tidak akan tersimpan ke database.'}
+                {hwStatus.online ? t('runner.hwOffDesc') : t('runner.bridgeOffDesc')}
               </span>
             </div>
           </div>
@@ -860,207 +1269,367 @@ export default function SessionRunner({ session }: { session: SessionData }) {
 
       {/* Phase Banner */}
       <div
-        className="text-center py-3.5 transition-all duration-500"
+        className="text-center py-3.5 transition-all duration-500 shrink-0"
         style={{ background: phaseStyle.border, boxShadow: phaseStyle.glow }}
       >
         <h2 className="text-xl font-black tracking-widest uppercase text-white drop-shadow-md">
-          {phaseStyle.label}
+          {phaseBannerLabel}
         </h2>
       </div>
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6">
-        {/* Dual Video Player (Gesture Action vs Relaxation) */}
-        <div
-          className="w-full max-w-3xl rounded-2xl overflow-hidden transition-all duration-500 relative"
-          style={{
-            border: `2px solid ${phaseStyle.border}`,
-            boxShadow: phaseStyle.glow,
-            aspectRatio: '16/9',
-            background: '#000',
-          }}
-        >
-          {/* Layer 1: Gesture Action Video (shown when NOT in REST) */}
-          <div
-            className="absolute inset-0 transition-opacity duration-300"
-            style={{
-              opacity: phase === 'REST' ? 0 : 1,
-              pointerEvents: phase === 'REST' ? 'none' : 'auto',
-            }}
-          >
-            {gesture.videoUrl ? (
-              <video
-                key={gesture.id}
-                ref={videoRef}
-                src={gesture.videoUrl}
-                className="w-full h-full object-contain"
-                loop
-                muted
-                playsInline
-                preload="auto"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center">
-                <span className="text-6xl mb-3">🤚</span>
-                <p className="text-lg font-bold text-white">{gesture.label}</p>
-              </div>
-            )}
-          </div>
+      {/* Main Content: centered enlarged video/timer + compact confirmation signal on the right on large displays */}
+      <div className="flex-1 w-full px-4 sm:px-6 pt-4 pb-4 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[1600px] grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] xl:grid-cols-[minmax(0,220px)_minmax(0,1fr)_280px] gap-5 items-start">
+          {/* Invisible left spacer on xl+ displays so video & timer stay optically centered */}
+          <div className="hidden xl:block" aria-hidden="true" />
 
-          {/* Layer 2: Relaxation Video / Fallback (shown when in REST) */}
-          <div
-            className="absolute inset-0 transition-opacity duration-300 flex flex-col items-center justify-center"
-            style={{
-              opacity: phase === 'REST' ? 1 : 0,
-              pointerEvents: phase === 'REST' ? 'auto' : 'none',
-              background: '#0a0a0a',
-            }}
-          >
-            {!relaxVideoError ? (
-              <video
-                ref={relaxVideoRef}
-                src="/videos/hand_relax.mp4"
-                className="w-full h-full object-contain"
-                loop
-                muted
-                playsInline
-                preload="auto"
-                onError={() => setRelaxVideoError(true)}
-              />
-            ) : null}
+          {/* Center Column: Video + Info Row + Progress Bars (enlarged on large displays) */}
+          <div className="w-full max-w-4xl mx-auto flex flex-col items-center">
+            {/* Single Always-Visible Media Player (locked fixed height per breakpoint, zero resolution jumping) */}
+            <div
+              className="w-full rounded-2xl overflow-hidden transition-colors duration-500 relative shrink-0 h-[clamp(240px,36vh,360px)] lg:h-[clamp(330px,50vh,520px)]"
+              style={{
+                border: `2px solid ${phaseStyle.border}`,
+                boxShadow: phaseStyle.glow,
+                background: '#000',
+              }}
+            >
+          {(() => {
+            const isRest = phase === 'REST'
+            const activeIsImage = isRest ? restIsImage : gestureIsImage
+            const activeSrc = isRest
+              ? (relaxVideoError || !restMediaUrl ? null : (restIsImage ? restMediaUrl : (relaxBlobUrl || restMediaUrl)))
+              : (gestureIsImage ? gesture.videoUrl : (gestureBlobUrl || gesture.videoUrl))
+            const videoKey = isRest
+              ? `rest-${repetition}-${relaxBlobUrl ? 'blob' : 'net'}`
+              : `${phase}-${gesture.id}-${repetition}-${gestureBlobUrl ? 'blob' : 'net'}`
 
-            {/* Fallback visual if video is not yet placed or failed to load */}
-            {relaxVideoError && (
-              <div className="flex flex-col items-center justify-center text-center p-6 animate-fade-in">
-                <div className="w-24 h-24 rounded-full bg-amber-500/20 border-2 border-amber-500/60 flex items-center justify-center mb-4 text-5xl animate-pulse">
-                  🖐️
+            if (screenState === 'running' && phaseCountdown === null && activeSrc) {
+              if (activeIsImage) {
+                return (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={`img-${isRest ? 'rest' : gesture.id}-${activeSrc}`}
+                    src={activeSrc}
+                    alt={isRest ? t('runner.relaxTitle') : displayGestureLabel}
+                    className="w-full h-full object-contain bg-black"
+                    onError={() => {
+                      if (isRest) setRelaxVideoError(true)
+                    }}
+                  />
+                )
+              }
+              return (
+                <video
+                  key={videoKey}
+                  ref={videoRef}
+                  src={activeSrc}
+                  className="w-full h-full object-contain bg-black"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  onLoadedData={(e) => {
+                    if (!isPaused) ensureVideoPlaying(e.currentTarget, false)
+                  }}
+                  onCanPlay={(e) => {
+                    if (!isPaused && e.currentTarget.paused) {
+                      ensureVideoPlaying(e.currentTarget, false)
+                    }
+                  }}
+                  onError={(e) => {
+                    console.error('[SessionRunner] video error:', activeSrc, e.currentTarget.error)
+                    if (isRest) setRelaxVideoError(true)
+                  }}
+                />
+              )
+            }
+
+            if (isRest && (!restMediaUrl || relaxVideoError)) {
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 animate-fade-in">
+                  <div className="w-24 h-24 rounded-full bg-amber-500/20 border-2 border-amber-500/60 flex items-center justify-center mb-4 text-5xl animate-pulse">
+                    🖐️
+                  </div>
+                  <h3 className="text-2xl font-black text-white mb-2">{t('runner.relaxTitle')}</h3>
+                  <p className="text-base font-bold text-amber-300 max-w-md">
+                    {t('runner.relaxDesc')}
+                  </p>
                 </div>
-                <h3 className="text-2xl font-black text-white mb-2">Fase Relaksasi & Istirahat</h3>
-                <p className="text-base font-bold text-amber-300 max-w-md">
-                  Lepaskan seluruh ketegangan otot tangan. Biarkan tangan dan jari rileks sepenuhnya.
+              )
+            }
+
+            if (!isRest && !gesture.videoUrl) {
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center">
+                  <span className="text-6xl mb-3">🤚</span>
+                  <p className="text-lg font-bold text-white">{displayGestureLabel}</p>
+                </div>
+              )
+            }
+
+            return null
+          })()}
+
+          {/* Prominent "CONTOH AKSI" label on top of video during PREPARATION phase */}
+          {screenState === 'running' && phase === 'PREPARATION' && phaseCountdown === null && (
+            <div
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-5 py-1.5 rounded-full font-black uppercase tracking-widest text-sm shadow-2xl pointer-events-none"
+              style={{
+                background: 'rgba(29, 78, 216, 0.92)',
+                border: '2px solid rgba(147, 197, 253, 0.9)',
+                color: '#ffffff',
+              }}
+            >
+              {t('runner.exampleActionOverlay')}
+            </div>
+          )}
+
+          {/* Click-to-play recovery overlay ONLY if browser autoplay policy blocked playback */}
+          {videoPlayBlocked && screenState === 'running' && !isPaused && (
+            <button
+              type="button"
+              onClick={() => ensureVideoPlaying(videoRef.current, false)}
+              className="absolute inset-0 z-20 flex items-center justify-center bg-black/50 backdrop-blur-xs cursor-pointer"
+            >
+              <span className="px-5 py-2.5 rounded-full bg-teal-500 text-white font-bold text-sm shadow-xl flex items-center gap-2">
+                ▶ Click to Play Video
+              </span>
+            </button>
+          )}
+        </div>
+
+            {/* Info Row */}
+            <div className="flex items-center justify-between w-full mt-4 lg:mt-5 gap-4">
+              <div className="flex items-center gap-6 sm:gap-10 min-w-0">
+                <div className="shrink-0">
+                  <p className="text-xs uppercase tracking-wider font-extrabold text-white/90">{t('phase.repetitions')}</p>
+                  <p className="text-3xl lg:text-4xl font-black text-white">
+                    {repetition} <span className="text-white/70 font-bold text-lg lg:text-xl">/ {config.repetitionCount}</span>
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs uppercase tracking-wider font-extrabold text-white/90">{t('dashboard.colGesture')}</p>
+                  <p className="text-xl lg:text-2xl font-black text-white truncate">{displayGestureLabel}</p>
+                </div>
+              </div>
+
+              {/* Timer */}
+              <div className="text-right shrink-0">
+                <p
+                  ref={timerBigRef}
+                  className="text-5xl lg:text-6xl font-mono font-black tracking-tight text-white drop-shadow-md"
+                >
+                  {formatTime(timeRemainingRef.current)}
                 </p>
               </div>
-            )}
-          </div>
-        </div>
-
-        {/* Info Row */}
-        <div className="flex items-center justify-between w-full max-w-3xl mt-6">
-          <div className="flex items-center gap-8">
-            <div>
-              <p className="text-xs uppercase tracking-wider font-extrabold text-white/90">Repetisi</p>
-              <p className="text-3xl font-black text-white">
-                {repetition} <span className="text-white/70 font-bold text-lg">/ {config.repetitionCount}</span>
-              </p>
             </div>
-            <div>
-              <p className="text-xs uppercase tracking-wider font-extrabold text-white/90">Gesture</p>
-              <p className="text-xl font-black text-white">{gesture.label}</p>
-            </div>
-          </div>
 
-          {/* Timer */}
-          <div className="text-right">
-            <p
-              ref={timerBigRef}
-              className="text-5xl font-mono font-black tracking-tight text-white drop-shadow-md"
-            >
-              {formatTime(timeRemainingRef.current)}
-            </p>
-          </div>
-        </div>
+            {/* Progress Bars */}
+            <div className="w-full mt-4 lg:mt-5 space-y-2.5">
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="font-extrabold text-white uppercase tracking-wider">{t('runner.phaseRemaining')}</span>
+                  <span ref={timerSmallRef} className="font-extrabold text-white">
+                    {formatTime(timeRemainingRef.current)}
+                  </span>
+                </div>
+                <div className="progress-bar h-3.5 bg-black/50 border border-white/15">
+                  <div
+                    ref={phaseProgressBarRef}
+                    className="progress-bar-fill"
+                    style={{
+                      width: `${initialPhaseProgress}%`,
+                      background: `linear-gradient(90deg, ${phaseStyle.text}, ${phaseStyle.border})`,
+                    }}
+                  />
+                </div>
+              </div>
 
-        {/* Progress Bars */}
-        <div className="w-full max-w-3xl mt-6 space-y-3.5">
-          <div>
-            <div className="flex justify-between text-xs mb-1.5">
-              <span className="font-extrabold text-white uppercase tracking-wider">Sisa Waktu Fase</span>
-              <span ref={timerSmallRef} className="font-extrabold text-white">
-                {formatTime(timeRemainingRef.current)}
-              </span>
-            </div>
-            <div className="progress-bar h-3 bg-black/50 border border-white/15">
-              <div
-                ref={phaseProgressBarRef}
-                className="progress-bar-fill"
-                style={{
-                  width: `${initialPhaseProgress}%`,
-                  background: `linear-gradient(90deg, ${phaseStyle.text}, ${phaseStyle.border})`,
-                }}
-              />
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="font-extrabold text-white uppercase tracking-wider">{t('runner.sessionProgress')}</span>
+                  <span className="font-black text-teal-300 text-sm">{Math.round(totalProgress)}%</span>
+                </div>
+                <div className="progress-bar h-3.5 bg-black/50 border border-white/15">
+                  <div
+                    className="progress-bar-fill"
+                    style={{
+                      width: `${totalProgress}%`,
+                      background: 'linear-gradient(90deg, var(--color-accent), var(--color-preparation))',
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div>
-            <div className="flex justify-between text-xs mb-1.5">
-              <span className="font-extrabold text-white uppercase tracking-wider">Progres Repetisi Sesi Ini</span>
-              <span className="font-black text-teal-300 text-sm">{Math.round(totalProgress)}%</span>
-            </div>
-            <div className="progress-bar h-3 bg-black/50 border border-white/15">
-              <div
-                className="progress-bar-fill"
-                style={{
-                  width: `${totalProgress}%`,
-                  background: 'linear-gradient(90deg, var(--color-accent), var(--color-preparation))',
-                }}
-              />
-            </div>
-          </div>
+          {/* Right Column on large displays (stacks below on small displays): Compact Signal Confirmation */}
+          <aside className="w-full max-w-4xl mx-auto lg:max-w-none lg:mx-0 lg:sticky lg:top-2 shrink-0">
+            <LiveSignalPlot
+              mode="sidebar"
+              defaultView="amp"
+              title={t('runner.liveRunningTitle')}
+              collapsible
+            />
+          </aside>
         </div>
       </div>
 
       {/* Bottom info bar */}
       <div className="px-6 py-3.5 flex items-center justify-between border-t border-white/10 bg-black/30">
-        <div className="text-sm font-bold text-white flex items-center gap-3">
-          {session.participantName && <span>Partisipan: <strong className="text-teal-300">{session.participantName}</strong></span>}
+        <div className="text-sm font-bold text-white flex items-center gap-3 flex-wrap">
+          {session.participantName && <span>{t('runner.participant')}: <strong className="text-teal-300">{session.participantName}</strong></span>}
           <span>·</span>
-          <span>Sesi: <strong className="font-mono text-white">{session.id}</strong></span>
+          <button
+            type="button"
+            onClick={() => setSwitcherOpen(true)}
+            title={t('switcher.clickHint')}
+            className="inline-flex items-center gap-1.5 hover:text-teal-300 transition-colors cursor-pointer"
+          >
+            <span>{t('runner.sessionId')}:</span>
+            <strong className="font-mono underline decoration-dotted underline-offset-4">{session.id}</strong>
+            <ArrowLeftRight className="w-3.5 h-3.5 text-teal-300/80" />
+          </button>
         </div>
         <div className="text-xs font-bold text-white/80">
-          Dikontrol oleh admin
+          {t('runner.controlledByAdmin')}
         </div>
       </div>
 
-      {/* Overlay: Pre-start countdown (3,2,1) */}
-      {screenState === 'countdown' && startCountdown !== null && (
-        <div className="absolute inset-0 flex items-center justify-center z-50" style={{ background: 'var(--bg-primary)' }}>
-          <div className="text-center">
-            <p className="text-base uppercase tracking-widest mb-4 font-black text-white">
-              Bersiap...
+      {switcherModal}
+
+      {/* Overlay: Session Paused by Researcher */}
+      {screenState === 'running' && isPaused && (
+        <div
+          className="absolute inset-0 flex items-center justify-center z-50 p-6 backdrop-blur-md"
+          style={{ background: 'rgba(10, 14, 23, 0.86)' }}
+        >
+          <div
+            className="text-center rounded-2xl p-8 sm:p-10 max-w-md w-full space-y-4 shadow-2xl animate-fade-in"
+            style={{
+              background: 'var(--bg-card)',
+              border: '2px solid rgba(245, 158, 11, 0.55)',
+            }}
+          >
+            <div
+              className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-3xl"
+              style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#f59e0b' }}
+            >
+              ⏸
+            </div>
+            <h2 className="text-2xl font-black" style={{ color: '#f59e0b' }}>
+              {t('runner.pausedTitle')}
+            </h2>
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              {t('runner.pausedDesc')}
             </p>
             <div
-              className="text-9xl font-black animate-countdown text-teal-300"
+              className="rounded-xl p-3.5 text-xs space-y-1 font-mono"
+              style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-default)' }}
+            >
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--text-muted)' }}>{t('dashboard.colGesture')}:</span>
+                <span className="font-bold" style={{ color: 'var(--text-primary)' }}>{displayGestureLabel}</span>
+              </div>
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--text-muted)' }}>{t('phase.repetitions')}:</span>
+                <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {repetition} / {config.repetitionCount}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span style={{ color: 'var(--text-muted)' }}>{t('runner.sessionId')}:</span>
+                <button
+                  type="button"
+                  onClick={() => setSwitcherOpen(true)}
+                  title={t('switcher.clickHint')}
+                  className="inline-flex items-center gap-1 font-bold hover:underline cursor-pointer"
+                  style={{ color: 'var(--color-accent)' }}
+                >
+                  <span>{session.id}</span>
+                  <ArrowLeftRight className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Overlay: Pre-start countdown (3,2,1) */}
+      {screenState === 'countdown' && startCountdown !== null && (
+        <div className="absolute inset-0 flex items-center justify-center z-50 p-6" style={{ background: 'var(--bg-primary)' }}>
+          <div className="text-center max-w-xl w-full space-y-5">
+            <p className="text-base uppercase tracking-widest font-black" style={{ color: 'var(--text-primary)' }}>
+              {t('runner.getReady')}
+            </p>
+
+            {/* Mid-video gesture thumbnail so participant sees the pose to perform */}
+            <VideoMidThumbnail
+              videoUrl={gesture.videoUrl}
+              alt={displayGestureLabel}
+              badgeText={t('runner.gesturePreviewBadge')}
+              accentBorder="rgba(20, 184, 166, 0.65)"
+              className="w-full max-w-md"
+            />
+
+            <div
+              className="text-8xl sm:text-9xl font-black animate-countdown leading-none"
               key={startCountdown}
-              style={{ textShadow: '0 0 60px rgba(20,184,166,0.6)' }}
+              style={{
+                color: 'var(--color-accent)',
+                textShadow: '0 0 60px rgba(20,184,166,0.55)',
+              }}
             >
               {startCountdown}
             </div>
-            <p className="mt-6 text-2xl font-extrabold text-white">
-              {gesture.label}
-            </p>
+
+            <div>
+              <p className="text-2xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                {displayGestureLabel}
+              </p>
+              <p className="text-xs font-mono mt-1.5" style={{ color: 'var(--text-muted)' }}>
+                {t('runner.sessionId')}: {session.id}
+              </p>
+            </div>
           </div>
         </div>
       )}
 
       {/* Overlay: Phase transition countdown (PREP → ACTION) */}
       {phaseCountdown !== null && (
-        <div className="absolute inset-0 flex items-center justify-center z-50" style={{ background: 'var(--bg-primary)' }}>
-          <div className="text-center">
-            <p
-              className="text-base uppercase tracking-widest mb-4 font-black text-emerald-400"
-            >
-              Fase Aksi Dimulai!
+        <div className="absolute inset-0 flex items-center justify-center z-50 p-6" style={{ background: 'var(--bg-primary)' }}>
+          <div className="text-center max-w-xl w-full space-y-5">
+            <p className="text-base uppercase tracking-widest font-black text-emerald-400">
+              {t('runner.actionStarts')}
             </p>
+
+            {/* Mid-video gesture thumbnail so participant sees the exact target pose */}
+            <VideoMidThumbnail
+              videoUrl={gesture.videoUrl}
+              alt={displayGestureLabel}
+              badgeText={t('runner.holdPose')}
+              accentBorder="rgba(16, 185, 129, 0.7)"
+              className="w-full max-w-md"
+            />
+
             <div
-              className="text-9xl font-black animate-countdown text-emerald-400"
+              className="text-8xl sm:text-9xl font-black animate-countdown text-emerald-400 leading-none"
               key={`phase-${phaseCountdown}`}
               style={{ textShadow: '0 0 60px rgba(16,185,129,0.7)' }}
             >
               {phaseCountdown}
             </div>
-            <p className="mt-6 text-2xl font-extrabold text-white">
-              Tahan Pose — {gesture.label}
-            </p>
+
+            <div>
+              <p className="text-2xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                {t('runner.holdPose')} — {displayGestureLabel}
+              </p>
+              <p className="text-xs font-mono mt-1.5" style={{ color: 'var(--text-muted)' }}>
+                {t('runner.sessionId')}: {session.id}
+              </p>
+            </div>
           </div>
         </div>
       )}

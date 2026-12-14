@@ -4,8 +4,11 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { loginAction } from '@/app/lib/actions'
+import { useI18n } from '@/app/components/i18n/I18nProvider'
+import LanguageSwitcher from '@/app/components/i18n/LanguageSwitcher'
 
 export default function LoginPage() {
+  const { t } = useI18n()
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -32,8 +35,13 @@ export default function LoginPage() {
         }}
       >
         <ArrowLeft size={16} />
-        Kembali ke Beranda
+        {t('login.backHome').replace(/^←\s*/, '')}
       </Link>
+
+      {/* Language Switcher */}
+      <div className="absolute top-6 right-6 md:top-8 md:right-8 z-20">
+        <LanguageSwitcher />
+      </div>
 
       {/* Background decoration */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
@@ -62,10 +70,10 @@ export default function LoginPage() {
             </svg>
           </div>
           <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            EMG Acquisition Guide
+            {t('app.title')}
           </h1>
           <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Masuk ke Dashboard Admin
+            {t('login.subtitle')}
           </p>
         </div>
 
@@ -74,7 +82,7 @@ export default function LoginPage() {
           <form action={handleSubmit}>
             <div className="space-y-5">
               <div>
-                <label htmlFor="username" className="label">Username</label>
+                <label htmlFor="username" className="label">{t('login.username')}</label>
                 <input
                   id="username"
                   name="username"
@@ -82,12 +90,12 @@ export default function LoginPage() {
                   required
                   autoComplete="username"
                   className="input"
-                  placeholder="Masukkan username"
+                  placeholder={t('login.username')}
                 />
               </div>
 
               <div>
-                <label htmlFor="password" className="label">Password</label>
+                <label htmlFor="password" className="label">{t('login.password')}</label>
                 <input
                   id="password"
                   name="password"
@@ -95,7 +103,7 @@ export default function LoginPage() {
                   required
                   autoComplete="current-password"
                   className="input"
-                  placeholder="Masukkan password"
+                  placeholder={t('login.password')}
                 />
               </div>
 
@@ -124,10 +132,10 @@ export default function LoginPage() {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                     </svg>
-                    Memproses...
+                    {t('login.submitting')}
                   </span>
                 ) : (
-                  'Masuk'
+                  t('login.submit')
                 )}
               </button>
             </div>

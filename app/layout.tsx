@@ -1,34 +1,64 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
+import type { Metadata } from 'next'
+import { Geist, Geist_Mono } from 'next/font/google'
+import './globals.css'
+import { getServerI18n, getServerTheme } from '@/app/lib/i18n-server'
+import { colorModeToMetaContent } from '@/app/lib/theme-shared'
+import { I18nProvider } from '@/app/components/i18n/I18nProvider'
+import { ThemeProvider } from '@/app/components/theme/ThemeProvider'
+
+export const dynamic = 'force-dynamic'
 
 const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
+  variable: '--font-geist-sans',
+  subsets: ['latin'],
+})
 
 const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+  variable: '--font-geist-mono',
+  subsets: ['latin'],
+})
 
 export const metadata: Metadata = {
-  title: "EMG Acquisition Guide | Temporal Gesture Data System",
+  title: 'EMG Acquisition Guide | Temporal Gesture Data System',
   description:
-    "Sistem antarmuka pemandu akuisisi data gesture berbasis temporal untuk eksperimen sinyal EMG. Bertindak sebagai Master Clock untuk menjamin presisi waktu pengambilan data biometrik.",
-};
+    'Multilingual guided temporal gesture sEMG acquisition system with hardware-timed 1000 Hz streaming.',
+}
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
-  children: React.ReactNode;
+  children: React.ReactNode
 }>) {
+  const [i18n, theme] = await Promise.all([getServerI18n(), getServerTheme()])
+  const metaColorScheme = colorModeToMetaContent(theme.colorMode)
+  const initialResolvedMode = theme.colorMode === 'light' ? 'light' : 'dark'
+
   return (
     <html
-      lang="id"
+      lang={i18n.lang}
+      data-theme={theme.theme}
+      data-color-mode={theme.colorMode}
+      data-resolved-mode={initialResolvedMode}
+      data-dark-plots={theme.darkPlots ? 'true' : 'false'}
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <head>
+        <meta name="color-scheme" content={metaColorScheme} />
+      </head>
+      <body className="min-h-full flex flex-col">
+        <ThemeProvider initialTheme={theme}>
+          <I18nProvider
+            initialLang={i18n.lang}
+            initialLanguages={i18n.languages}
+            initialDictionaries={i18n.dictionaries}
+            initialGestureLabels={i18n.gestureLabels}
+            fallbackCode={i18n.fallbackCode}
+          >
+            {children}
+          </I18nProvider>
+        </ThemeProvider>
+      </body>
     </html>
-  );
+  )
 }

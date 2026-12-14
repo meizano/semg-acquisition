@@ -1,6 +1,7 @@
 import { prisma } from '@/app/lib/prisma'
 import { redirect } from 'next/navigation'
 import SessionRunner from '@/app/components/session/SessionRunner'
+import { readAppSettings } from '@/app/lib/i18n-server'
 
 export default async function SessionRunnerPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -34,8 +35,8 @@ export default async function SessionRunnerPage({ params }: { params: Promise<{ 
     orderBy: { createdAt: 'asc' },
   })
 
-  // Sort strictly by gesture sequence order (1: Telunjuk Atas, 2: Telunjuk Tengah, ..., 12: Kelingking Bawah)
-  batchSessions.sort((a, b) => (a.gesture?.orderIndex ?? 0) - (b.gesture?.orderIndex ?? 0))
+  // Preserve creation sequence order (supports custom drag-reordered ladders)
+  batchSessions.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
 
   const currentIndex = batchSessions.findIndex((s) => s.id === session.id)
   const gestureIndex = currentIndex !== -1 ? currentIndex + 1 : 1
@@ -48,7 +49,8 @@ export default async function SessionRunnerPage({ params }: { params: Promise<{ 
 
   const serialized = {
     id: session.id,
-    status: session.status as 'pending' | 'running' | 'completed' | 'aborted',
+    status: session.status as 'pending' | 'running' | 'paused' | 'completed' | 'aborted',
+    startedAt: session.startedAt ? session.startedAt.toISOString() : null,
     participantId: session.participantId,
     participantName: session.participantName,
     gesture: {
@@ -71,6 +73,8 @@ export default async function SessionRunnerPage({ params }: { params: Promise<{ 
     },
   }
 
-  return <SessionRunner session={serialized} />
+  const { restMediaUrl } = readAppSettings()
+
+  return <SessionRunner session={serialized} restMediaUrl={restMediaUrl} />
 }
 

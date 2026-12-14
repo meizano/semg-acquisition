@@ -1,8 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useId } from 'react'
 import Link from 'next/link'
 import { formatGender, formatDominantHand } from '@/app/lib/export'
+import SessionSignalModal from '@/app/components/admin/SessionSignalModal'
+import BackupMergeModal from '@/app/components/admin/BackupMergeModal'
+import HelpTooltip from '@/app/components/ui/HelpTooltip'
+import { useI18n } from '@/app/components/i18n/I18nProvider'
 import { 
   Activity, 
   CheckCircle2, 
@@ -20,7 +24,12 @@ import {
   ChevronDown,
   ChevronUp,
   Maximize2,
-  X
+  X,
+  Database,
+  Trash2,
+  Download,
+  Loader2,
+  Radio,
 } from 'lucide-react'
 
 interface ParticipantOption {
@@ -37,6 +46,10 @@ interface GestureAuditItem {
   status: string
   sessionId: string | null
   targetActionDurationSec: number
+  nominalSampleRateHz: number
+  measuredSampleRateHz: number | null
+  rateOk: boolean
+  transport: string | null
   targetSamples: number
   actualActionSamples: number
   activeSamples: number
@@ -56,6 +69,7 @@ interface AuditData {
     gender: string | null
     dominantHand: string | null
     condition: string | null
+    totalSessionsCount: number
   }
   summary: {
     totalGestures: number
@@ -84,6 +98,7 @@ export default function ParticipantStatusAudit({
   participants: ParticipantOption[]
   initialParticipantId?: string
 }) {
+  const { t, locale, getGestureLabel } = useI18n()
   const [selectedId, setSelectedId] = useState<string>(
     initialParticipantId || (participants.length > 0 ? participants[0].id : '')
   )
@@ -93,6 +108,72 @@ export default function ParticipantStatusAudit({
   const [retakeLoading, setRetakeLoading] = useState<string | null>(null)
   const [isDiagnosisExpanded, setIsDiagnosisExpanded] = useState(false)
   const [showDiagnosisModal, setShowDiagnosisModal] = useState(false)
+  const [signalModalSession, setSignalModalSession] = useState<{
+    sessionId: string
+    gestureLabel: string
+  } | null>(null)
+  const [backupModalOpen, setBackupModalOpen] = useState(false)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [backupDownloaded, setBackupDownloaded] = useState(false)
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false)
+  const [deletingAll, setDeletingAll] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null)
+  const deleteTitleId = useId()
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current
+    if (!dialog) return
+    if (deleteDialogOpen) {
+      if (!dialog.open) dialog.showModal()
+    } else if (dialog.open) {
+      dialog.close()
+    }
+  }, [deleteDialogOpen])
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current
+    if (!dialog) return
+    const onClose = () => {
+      setDeleteDialogOpen(false)
+      setDeleteError(null)
+    }
+    dialog.addEventListener('close', onClose)
+    return () => dialog.removeEventListener('close', onClose)
+  }, [])
+
+  function openDeleteDialog() {
+    setBackupDownloaded(false)
+    setDeleteConfirmed(false)
+    setDeleteError(null)
+    setDeleteDialogOpen(true)
+  }
+
+  function handleBackupBeforeDelete() {
+    if (!selectedId) return
+    window.open(`/api/backup/export?participantId=${encodeURIComponent(selectedId)}`, '_blank')
+    setBackupDownloaded(true)
+  }
+
+  async function handleDeleteAllSessions() {
+    if (!selectedId || !deleteConfirmed) return
+    setDeletingAll(true)
+    setDeleteError(null)
+    try {
+      const res = await fetch(`/api/participants/${encodeURIComponent(selectedId)}`, {
+        method: 'DELETE',
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || t('audit.deleteAllFailed'))
+      }
+      setDeleteDialogOpen(false)
+      window.location.href = '/admin/status'
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : t('audit.deleteAllFailed'))
+      setDeletingAll(false)
+    }
+  }
 
   useEffect(() => {
     if (!selectedId) return
@@ -162,17 +243,34 @@ export default function ParticipantStatusAudit({
         <div>
           <h1 className="text-2xl font-black text-white flex items-center gap-2.5">
             <Activity className="text-teal-400 w-7 h-7" />
-            Audit Status Akhir & Kelengkapan Sinyal
+            {t('audit.title')}
           </h1>
           <p className="text-sm mt-1 text-white/80">
-            Pengecekan kontinuitas sinyal fase ACTION per detik (@200Hz) dan deteksi anomali pada 12 gesture
+            {t('audit.subtitle')}
           </p>
         </div>
 
-        {/* Participant Selector */}
-        <div className="flex items-center gap-3">
+        {/* Participant Selector + Backup/Import/Merge */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setBackupModalOpen(true)}
+              className="btn btn-secondary text-xs py-2 px-3.5 border border-teal-500/35 text-teal-200 hover:bg-teal-500/15 flex items-center gap-1.5 font-bold"
+            >
+              <Database size={14} />
+              <span>{t('backup.openBtn')}</span>
+            </button>
+            <HelpTooltip
+              title={t('backup.modalTitle')}
+              text={t('tooltip.backupMerge')}
+              doc="manual"
+              section={9}
+            />
+          </div>
+
           <label className="text-xs uppercase font-extrabold text-white/80 whitespace-nowrap">
-            Pilih Partisipan:
+            {t('audit.selectParticipant')}:
           </label>
           <select
             className="input min-w-[220px] text-sm font-bold text-white bg-black/50 border-teal-500/30"
@@ -181,7 +279,7 @@ export default function ParticipantStatusAudit({
           >
             {participants.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.sessionCount} Sesi)
+                {p.name} ({p.sessionCount} {t('history.sessionsCount')})
               </option>
             ))}
           </select>
@@ -228,9 +326,20 @@ export default function ParticipantStatusAudit({
               </div>
             </div>
 
-            <Link href="/admin/sessions/new" className="btn btn-primary text-xs py-2 px-4 flex items-center gap-1.5 text-white font-bold">
-              + Buat Sesi Baru
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openDeleteDialog}
+                className="btn btn-ghost text-xs py-2 px-3.5 border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 flex items-center gap-1.5 font-bold"
+                title={t('audit.deleteAllTooltip')}
+              >
+                <Trash2 size={14} />
+                <span>{t('audit.deleteAllBtn')}</span>
+              </button>
+              <Link href="/admin/sessions/new" className="btn btn-primary text-xs py-2 px-4 flex items-center gap-1.5 text-white font-bold">
+                {t('audit.newSession')}
+              </Link>
+            </div>
           </div>
 
           {/* Metric Cards */}
@@ -238,7 +347,7 @@ export default function ParticipantStatusAudit({
             {/* Card 1: Kelengkapan Gesture */}
             <div className="glass-card p-5 border border-white/10 flex flex-col justify-between">
               <div>
-                <p className="text-xs uppercase tracking-wider font-extrabold text-white/70">Kelengkapan 12 Gesture</p>
+                <p className="text-xs uppercase tracking-wider font-extrabold text-white/70">{t('audit.completenessCard')}</p>
                 <div className="flex items-baseline gap-2 mt-2">
                   <span className="text-3xl font-black text-white">
                     {auditData.summary.completedCount}
@@ -260,7 +369,16 @@ export default function ParticipantStatusAudit({
             {/* Card 2: Rata-Rata Sinyal ACTION */}
             <div className="glass-card p-5 border border-white/10 flex flex-col justify-between">
               <div>
-                <p className="text-xs uppercase tracking-wider font-extrabold text-white/70">Rata-Rata Keaktifan ACTION</p>
+                <p className="text-xs uppercase tracking-wider font-extrabold text-white/70 flex items-center gap-1.5">
+                  <span>{t('audit.actionAvgCard')}</span>
+                  <HelpTooltip
+                    title={t('audit.actionAvgCard')}
+                    text={t('tooltip.auditRateTarget')}
+                    doc="manual"
+                    section={8}
+                    size={13}
+                  />
+                </p>
                 <div className="flex items-baseline gap-2 mt-2">
                   <span className="text-3xl font-black text-white">
                     {auditData.summary.averageActionCompletenessPct}%
@@ -276,9 +394,35 @@ export default function ParticipantStatusAudit({
                   </span>
                 </div>
               </div>
-              <p className="text-[11px] text-white/60 mt-3">
-                Dihitung dari rasio sampel aktif (&gt;10 ADC) terhadap target 200 data/detik
-              </p>
+              {(() => {
+                const recorded = auditData.gestures.filter((g) => g.sessionId !== null)
+                const nominalRates = Array.from(new Set(recorded.map((g) => g.nominalSampleRateHz)))
+                const measuredRates = recorded
+                  .map((g) => g.measuredSampleRateHz)
+                  .filter((r): r is number => r !== null)
+                const avgMeasured =
+                  measuredRates.length > 0
+                    ? Math.round((measuredRates.reduce((a, b) => a + b, 0) / measuredRates.length) * 10) / 10
+                    : null
+                const rateLabel = nominalRates.length > 0 ? `${nominalRates.join('/')} Hz` : '1000 Hz'
+                const rateIssues = recorded.filter((g) => g.measuredSampleRateHz !== null && !g.rateOk).length
+                return (
+                  <div className="mt-3 space-y-1">
+                    <p className="text-[11px] text-white/65">
+                      {t('audit.rateTargetHint', {
+                        rate: rateLabel,
+                        measured: avgMeasured !== null ? `${avgMeasured} Hz` : '-',
+                      })}
+                    </p>
+                    {rateIssues > 0 && (
+                      <p className="text-[10px] font-bold text-amber-300 flex items-center gap-1">
+                        <AlertTriangle size={11} />
+                        <span>{t('audit.rateDeviationWarn', { count: String(rateIssues) })}</span>
+                      </p>
+                    )}
+                  </div>
+                )
+              })()}
             </div>
 
             {/* Card 3: Status Pola Sinyal (Clickable & Expandable) */}
@@ -310,7 +454,7 @@ export default function ParticipantStatusAudit({
                       <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
                     )}
                     <p className="text-xs uppercase tracking-wider font-extrabold text-white">
-                      Diagnosa Pola Data
+                      {t('audit.diagnosisCard')}
                     </p>
                   </div>
 
@@ -385,11 +529,18 @@ export default function ParticipantStatusAudit({
           <div className="glass-card overflow-hidden border border-white/10">
             <div className="p-4 border-b border-white/10 flex items-center justify-between">
               <div>
-                <h3 className="font-extrabold text-base text-white">Rincian Kelengkapan 12 Gesture</h3>
-                <p className="text-xs text-white/60">Urutan baku #1 Telunjuk Atas s/d #12 Kelingking Bawah</p>
+                <h3 className="font-extrabold text-base text-white">{t('audit.tableTitle')}</h3>
+                <p className="text-xs text-white/60">{t('audit.tableSubtitle')}</p>
               </div>
-              <span className="text-xs text-teal-300 font-bold bg-teal-500/10 px-3 py-1 rounded-full border border-teal-500/20">
-                Ambang batas aktif: &gt; 10 ADC (Filter Butterworth + Kalman)
+              <span className="text-xs text-teal-300 font-bold bg-teal-500/10 px-3 py-1 rounded-full border border-teal-500/20 inline-flex items-center gap-1.5">
+                <span>Ambang batas aktif: &gt; 10 ADC (Filter Butterworth + Kalman)</span>
+                <HelpTooltip
+                  title={t('audit.tableTitle')}
+                  text={t('tooltip.activeThreshold')}
+                  doc="manual"
+                  section={8}
+                  size={13}
+                />
               </span>
             </div>
 
@@ -397,14 +548,14 @@ export default function ParticipantStatusAudit({
               <table>
                 <thead>
                   <tr>
-                    <th>Urutan</th>
-                    <th>Nama Gesture</th>
-                    <th>Status Sesi</th>
-                    <th>Durasi ACTION</th>
-                    <th>Sampel Aktif / Target</th>
-                    <th>Kelengkapan</th>
-                    <th>Diagnosa</th>
-                    <th className="text-right">Aksi</th>
+                    <th>{t('audit.colOrder')}</th>
+                    <th>{t('audit.colGesture')}</th>
+                    <th>{t('audit.colStatus')}</th>
+                    <th>{t('audit.colDuration')}</th>
+                    <th>{t('audit.colSamples')}</th>
+                    <th>{t('audit.colCompleteness')}</th>
+                    <th>{t('audit.colDiagnosis')}</th>
+                    <th className="text-right">{t('audit.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -423,7 +574,9 @@ export default function ParticipantStatusAudit({
                         </td>
                         <td>
                           <div>
-                            <span className="font-bold text-sm text-white">{g.gestureLabel}</span>
+                            <span className="font-bold text-sm text-white">
+                              {getGestureLabel(g.gestureName, g.gestureLabel)}
+                            </span>
                             <p className="text-xs text-white/50">{g.gestureName}</p>
                           </div>
                         </td>
@@ -440,13 +593,34 @@ export default function ParticipantStatusAudit({
                           {g.targetActionDurationSec > 0 ? `${g.targetActionDurationSec}s target` : '-'}
                         </td>
                         <td>
-                          <div className="flex flex-col">
+                          <div className="flex flex-col gap-0.5">
                             <span className="text-xs font-bold text-white font-mono">
-                              {g.activeSamples.toLocaleString('id-ID')} / {g.targetSamples.toLocaleString('id-ID')}
+                              {g.activeSamples.toLocaleString(locale)} / {g.targetSamples.toLocaleString(locale)}
                             </span>
-                            <span className="text-[10px] text-white/50">
-                              {g.idleSamples > 0 ? `${g.idleSamples} noise (≤10)` : '0 noise'}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              {g.sessionId && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded font-mono font-bold ${
+                                    g.measuredSampleRateHz === null
+                                      ? 'bg-white/10 text-white/50'
+                                      : g.rateOk
+                                      ? 'bg-teal-500/15 text-teal-300 border border-teal-500/30'
+                                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  }`}
+                                  title={t('audit.deviceFreqTooltip', {
+                                    nominal: String(g.nominalSampleRateHz),
+                                  })}
+                                >
+                                  <Radio size={9} />
+                                  {g.measuredSampleRateHz !== null
+                                    ? `${g.measuredSampleRateHz} / ${g.nominalSampleRateHz} Hz`
+                                    : `${g.nominalSampleRateHz} Hz target`}
+                                </span>
+                              )}
+                              <span className="text-white/50">
+                                {g.idleSamples > 0 ? `${g.idleSamples} noise (≤10)` : '0 noise'}
+                              </span>
+                            </div>
                           </div>
                         </td>
                         <td>
@@ -480,6 +654,20 @@ export default function ParticipantStatusAudit({
                             {g.sessionId && (
                               <>
                                 <button
+                                  type="button"
+                                  className="btn btn-ghost text-xs py-1 px-2 text-teal-300 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-500/15 flex items-center gap-1 font-bold"
+                                  onClick={() =>
+                                    setSignalModalSession({
+                                      sessionId: g.sessionId!,
+                                      gestureLabel: `#${g.orderIndex} ${getGestureLabel(g.gestureName, g.gestureLabel)}`,
+                                    })
+                                  }
+                                  title={t('audit.viewSignalTooltip')}
+                                >
+                                  <Activity size={13} />
+                                  <span>{t('audit.viewSignal')}</span>
+                                </button>
+                                <button
                                   className="btn btn-ghost text-xs py-1 px-2 text-white/70 hover:text-white"
                                   onClick={() => downloadExport(g.sessionId!, 'csv')}
                                   title="Export CSV"
@@ -507,7 +695,7 @@ export default function ParticipantStatusAudit({
                                 ) : (
                                   <RotateCcw size={12} />
                                 )}
-                                Retake
+                                {t('audit.retake')}
                               </button>
                             )}
                           </div>
@@ -615,6 +803,137 @@ export default function ParticipantStatusAudit({
           </div>
         </div>
       )}
+      {/* Full-session signal viewer modal (native <dialog>) */}
+      <SessionSignalModal
+        sessionId={signalModalSession?.sessionId ?? null}
+        gestureLabel={signalModalSession?.gestureLabel}
+        onClose={() => setSignalModalSession(null)}
+      />
+
+      {/* Backup Export / Import / Merge Modal (native <dialog>) */}
+      <BackupMergeModal
+        open={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        participants={participants}
+        selectedParticipantId={selectedId}
+        selectedParticipantName={auditData?.participant.participantName}
+        onMutated={(focusId) => {
+          if (focusId) {
+            window.location.href = `/admin/status?participantId=${encodeURIComponent(focusId)}`
+          } else {
+            window.location.reload()
+          }
+        }}
+      />
+
+      {/* Delete All Sessions Confirmation Dialog (with Backup Offer) */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby={deleteTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="m-auto w-[92vw] max-w-lg rounded-2xl border border-rose-500/45 bg-slate-950 text-white p-0 shadow-2xl overflow-hidden"
+      >
+        {auditData && (
+          <div className="p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 id={deleteTitleId} className="text-base font-black text-white">
+                    {t('audit.deleteAllDialogTitle')}
+                  </h2>
+                  <p className="text-xs text-rose-300 font-semibold">
+                    {auditData.participant.participantName}
+                    {auditData.participant.participantId ? ` (${auditData.participant.participantId})` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => deleteDialogRef.current?.close()}
+                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-100 leading-relaxed">
+              {t('audit.deleteAllDialogBody', {
+                participant: auditData.participant.participantName,
+                count: String(auditData.participant.totalSessionsCount ?? 0),
+              })}
+            </div>
+
+            {/* Prominent Backup Offer Before Delete */}
+            <div className="p-4 rounded-xl bg-teal-500/10 border border-teal-500/35 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-teal-200">
+                  {t('audit.deleteBackupOfferTitle')}
+                </span>
+                {backupDownloaded && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                    <CheckCircle2 size={13} />
+                    {t('audit.deleteBackupDone')}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-white/70 leading-relaxed">
+                {t('audit.deleteBackupOfferDesc')}
+              </p>
+              <button
+                type="button"
+                onClick={handleBackupBeforeDelete}
+                className="btn btn-secondary w-full text-xs py-2 font-bold border border-teal-400/50 text-teal-200 hover:bg-teal-500/20 flex items-center justify-center gap-2"
+              >
+                <Download size={14} />
+                <span>{t('audit.deleteBackupBtn')}</span>
+              </button>
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-white/85 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteConfirmed}
+                onChange={(e) => setDeleteConfirmed(e.target.checked)}
+              />
+              <span>{t('audit.deleteConfirmCheckbox')}</span>
+            </label>
+
+            {deleteError && (
+              <div className="p-3 rounded-lg bg-rose-500/20 border border-rose-500/40 text-xs text-rose-200">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                disabled={deletingAll}
+                onClick={() => deleteDialogRef.current?.close()}
+                className="btn btn-ghost text-xs px-4 py-2 border border-white/15"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={!deleteConfirmed || deletingAll}
+                onClick={handleDeleteAllSessions}
+                className="btn text-xs px-4 py-2 font-bold bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40 flex items-center gap-1.5"
+              >
+                {deletingAll ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Trash2 size={14} />
+                )}
+                <span>{deletingAll ? t('audit.deletingAll') : t('audit.deleteAllConfirmBtn')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   )
 }

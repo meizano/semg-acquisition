@@ -36,11 +36,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Minimal pilih 1 gesture' }, { status: 400 })
   }
 
-  // Fetch gestures sorted strictly by orderIndex (1: Telunjuk Atas, 2: Telunjuk Tengah, etc.)
-  const targetGestures = await prisma.gesture.findMany({
+  // Preserve the exact user-specified execution order of gestureIds
+  const fetchedGestures = await prisma.gesture.findMany({
     where: { id: { in: gestureIds } },
-    orderBy: { orderIndex: 'asc' },
   })
+  const byId = new Map(fetchedGestures.map((g) => [g.id, g]))
+  const targetGestures = gestureIds
+    .map((id) => byId.get(id))
+    .filter((g): g is NonNullable<typeof g> => Boolean(g))
 
   const currentWibHour = (new Date().getUTCHours() + 7) % 24
   const cutoff = config.morningCutoffHour ?? 12
@@ -59,12 +62,15 @@ export async function POST(request: Request) {
     sessionTime: determinedSessionTime,
   }
 
+  const baseNow = Date.now()
   const createdSessions = []
-  for (const g of targetGestures) {
+  for (let i = 0; i < targetGestures.length; i++) {
+    const g = targetGestures[i]
     const s = await prisma.session.create({
       data: {
         ...commonData,
         gestureId: g.id,
+        createdAt: new Date(baseNow + i * 100),
       },
       include: { gesture: true, config: true },
     })

@@ -4,10 +4,12 @@
 
 export type PhaseType = 'PREPARATION' | 'ACTION' | 'REST'
 
-export type SessionStatus = 'pending' | 'running' | 'completed' | 'aborted'
+export type SessionStatus = 'pending' | 'running' | 'paused' | 'completed' | 'aborted'
 
 export type EventType =
   | 'SESSION_START'
+  | 'SESSION_PAUSE'
+  | 'SESSION_RESUME'
   | 'SESSION_END'
   | 'SESSION_ABORT'
   | 'REPETITION_START'

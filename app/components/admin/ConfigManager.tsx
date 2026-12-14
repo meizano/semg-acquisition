@@ -2,7 +2,10 @@
 
 import { useState } from 'react'
 import { createConfig, updateConfig, setActiveConfig } from '@/app/lib/actions'
-import { Hourglass, Dumbbell, Coffee, RotateCw } from 'lucide-react'
+import { Hourglass, Dumbbell, Coffee, RotateCw, ChevronDown, ChevronUp } from 'lucide-react'
+import ThemeSettingsCard from '@/app/components/admin/ThemeSettingsCard'
+import HelpTooltip from '@/app/components/ui/HelpTooltip'
+import { useI18n } from '@/app/components/i18n/I18nProvider'
 
 interface Config {
   id: string
@@ -17,9 +20,11 @@ interface Config {
 }
 
 export default function ConfigManager({ configs: initialConfigs }: { configs: Config[] }) {
+  const { t } = useI18n()
   const [configs, setConfigs] = useState(initialConfigs)
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<Config | null>(null)
+  const [activeCollapsed, setActiveCollapsed] = useState(false)
 
   async function refreshConfigs() {
     const res = await fetch('/api/config')
@@ -48,18 +53,21 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
     <div className="space-y-6 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Konfigurasi Timer & Jadwal</h1>
+          <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{t('config.title')}</h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Atur durasi fase, jumlah repetisi, batas jam pagi/sore, dan jeda istirahat antar-sesi
+            {t('config.subtitle')}
           </p>
         </div>
         <button className="btn btn-primary" onClick={() => { setShowForm(true); setEditing(null) }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
           </svg>
-          Buat Konfigurasi
+          {t('config.createBtn')}
         </button>
       </div>
+
+      {/* Appearance, Theme & Language Settings */}
+      <ThemeSettingsCard />
 
       {/* Active Config Highlight */}
       {activeConfig && (
@@ -67,46 +75,68 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="w-2.5 h-2.5 rounded-full animate-pulse-glow" style={{ background: 'var(--color-action)' }} />
-              <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--color-action)' }}>
-                Konfigurasi Aktif: {activeConfig.name}
+              <h2 className="text-sm font-semibold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--color-action)' }}>
+                <span>{t('config.activeTitle', { name: activeConfig.name })}</span>
+                <HelpTooltip
+                  title={t('config.title')}
+                  text={t('tooltip.protocolConfig')}
+                  doc="manual"
+                  section={5}
+                />
               </h2>
             </div>
-            <button
-              onClick={() => { setEditing(activeConfig); setShowForm(true) }}
-              className="text-xs font-bold text-teal-300 hover:underline"
-            >
-              Ubah Parameter ➔
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => { setEditing(activeConfig); setShowForm(true) }}
+                className="text-xs font-bold text-teal-300 hover:underline"
+              >
+                {t('config.editParams')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveCollapsed((c) => !c)}
+                aria-expanded={!activeCollapsed}
+                className="btn btn-ghost text-xs p-1.5 border"
+                style={{ borderColor: 'var(--border-default)' }}
+                title={activeCollapsed ? t('common.expand') : t('common.collapse')}
+              >
+                {activeCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <PhaseCard label="Persiapan" value={activeConfig.preparationDuration} unit="detik" color="var(--color-preparation)" icon={<Hourglass strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
-            <PhaseCard label="Aksi" value={activeConfig.actionDuration} unit="detik" color="var(--color-action)" icon={<Dumbbell strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
-            <PhaseCard label="Istirahat" value={activeConfig.restDuration} unit="detik" color="var(--color-rest)" icon={<Coffee strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
-            <PhaseCard label="Repetisi" value={activeConfig.repetitionCount} unit="kali" color="var(--color-accent)" icon={<RotateCw strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
+          {!activeCollapsed && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <PhaseCard label={t('phase.preparation')} value={activeConfig.preparationDuration} unit={t('common.seconds')} color="var(--color-preparation)" icon={<Hourglass strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
+            <PhaseCard label={t('phase.action')} value={activeConfig.actionDuration} unit={t('common.seconds')} color="var(--color-action)" icon={<Dumbbell strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
+            <PhaseCard label={t('phase.rest')} value={activeConfig.restDuration} unit={t('common.seconds')} color="var(--color-rest)" icon={<Coffee strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
+            <PhaseCard label={t('phase.repetitions')} value={activeConfig.repetitionCount} unit={t('common.times')} color="var(--color-accent)" icon={<RotateCw strokeWidth={1.5} className="w-6 h-6 opacity-70" />} />
           </div>
 
           {/* Schedule & Rest interval info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs">
             <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
-              <span className="text-white/70 font-semibold">Batas Jam Sesi Pagi vs Sore:</span>
+              <span className="text-white/70 font-semibold">{t('config.cutoffLabel')}</span>
               <span className="font-extrabold text-teal-300">
-                Pagi &lt; {activeConfig.morningCutoffHour ?? 12}:00 WIB | Sore &ge; {activeConfig.morningCutoffHour ?? 12}:00 WIB
+                {t('config.cutoffValue', { hour: activeConfig.morningCutoffHour ?? 12 })}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
-              <span className="text-white/70 font-semibold">Jeda Minimal Istirahat Otot:</span>
+              <span className="text-white/70 font-semibold">{t('config.restIntervalLabel')}</span>
               <span className="font-extrabold text-amber-300">
-                {activeConfig.minRestIntervalHours ?? 4.0} Jam
+                {activeConfig.minRestIntervalHours ?? 4.0} {t('common.hours')}
               </span>
             </div>
           </div>
 
           <div className="p-3 rounded-xl text-xs" style={{ background: 'var(--bg-primary)', color: 'var(--text-muted)' }}>
-            Total durasi per gesture: <strong style={{ color: 'var(--text-primary)' }}>
-              {((activeConfig.preparationDuration + activeConfig.actionDuration + activeConfig.restDuration) * activeConfig.repetitionCount)} detik
-            </strong> ({((activeConfig.preparationDuration + activeConfig.actionDuration + activeConfig.restDuration) * activeConfig.repetitionCount / 60).toFixed(1)} menit)
+            {t('config.totalDuration')} <strong style={{ color: 'var(--text-primary)' }}>
+              {((activeConfig.preparationDuration + activeConfig.actionDuration + activeConfig.restDuration) * activeConfig.repetitionCount)} {t('common.seconds')}
+            </strong> ({((activeConfig.preparationDuration + activeConfig.actionDuration + activeConfig.restDuration) * activeConfig.repetitionCount / 60).toFixed(1)} {t('controller.minutes')})
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -115,42 +145,42 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)' }}>
           <div className="glass-card p-6 w-full max-w-md animate-slide-up" style={{ background: 'var(--bg-surface)' }}>
             <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-              {editing ? 'Edit Konfigurasi' : 'Buat Konfigurasi Baru'}
+              {editing ? t('config.modalEdit') : t('config.modalCreate')}
             </h2>
             <form action={handleSubmit} className="space-y-4">
               <div>
-                <label className="label">Nama Konfigurasi</label>
+                <label className="label">{t('config.nameLabel')}</label>
                 <input name="name" className="input" required defaultValue={editing?.name || ''} placeholder="e.g. Quick Test" />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="label flex items-center gap-2"><Hourglass className="w-4 h-4 text-cyan-400" /> Persiapan (detik)</label>
+                  <label className="label flex items-center gap-2"><Hourglass className="w-4 h-4 text-cyan-400" /> {t('config.prepSec')}</label>
                   <input name="preparationDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.preparationDuration ?? 3} />
                 </div>
                 <div>
-                  <label className="label flex items-center gap-2"><Dumbbell className="w-4 h-4 text-emerald-400" /> Aksi (detik)</label>
+                  <label className="label flex items-center gap-2"><Dumbbell className="w-4 h-4 text-emerald-400" /> {t('config.actionSec')}</label>
                   <input name="actionDuration" type="number" min="1" max="60" className="input" required defaultValue={editing?.actionDuration ?? 5} />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="label flex items-center gap-2"><Coffee className="w-4 h-4 text-amber-400" /> Istirahat (detik)</label>
+                  <label className="label flex items-center gap-2"><Coffee className="w-4 h-4 text-amber-400" /> {t('config.restSec')}</label>
                   <input name="restDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.restDuration ?? 3} />
                 </div>
                 <div>
-                  <label className="label flex items-center gap-2"><RotateCw className="w-4 h-4 text-teal-400" /> Repetisi</label>
+                  <label className="label flex items-center gap-2"><RotateCw className="w-4 h-4 text-teal-400" /> {t('phase.repetitions')}</label>
                   <input name="repetitionCount" type="number" min="1" max="100" className="input" required defaultValue={editing?.repetitionCount ?? 10} />
                 </div>
               </div>
 
               {/* Schedule Protocol Inputs */}
               <div className="pt-2 border-t border-white/10 space-y-3">
-                <p className="text-xs font-bold text-teal-300 uppercase tracking-wider">Protokol Jadwal & Pemulihan Otot</p>
+                <p className="text-xs font-bold text-teal-300 uppercase tracking-wider">{t('config.scheduleSection')}</p>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="label">Batas Pagi (Jam WIB)</label>
+                    <label className="label">{t('config.cutoffInput')}</label>
                     <input
                       name="morningCutoffHour"
                       type="number"
@@ -160,10 +190,10 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
                       required
                       defaultValue={editing?.morningCutoffHour ?? 12}
                     />
-                    <span className="text-[10px] text-white/50 block mt-0.5">&lt; jam ini = Pagi, &ge; jam ini = Sore</span>
+                    <span className="text-[10px] text-white/50 block mt-0.5">{t('config.cutoffHint')}</span>
                   </div>
                   <div>
-                    <label className="label">Jeda Min. Otot (Jam)</label>
+                    <label className="label">{t('config.restInput')}</label>
                     <input
                       name="minRestIntervalHours"
                       type="number"
@@ -174,17 +204,17 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
                       required
                       defaultValue={editing?.minRestIntervalHours ?? 4.0}
                     />
-                    <span className="text-[10px] text-white/50 block mt-0.5">Jeda minimal sebelum sesi sore</span>
+                    <span className="text-[10px] text-white/50 block mt-0.5">{t('config.restHint')}</span>
                   </div>
                 </div>
               </div>
 
               <div className="flex gap-3 pt-2">
                 <button type="submit" className="btn btn-primary flex-1">
-                  {editing ? 'Simpan' : 'Buat'}
+                  {editing ? t('common.save') : t('common.create')}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={() => { setShowForm(false); setEditing(null) }}>
-                  Batal
+                  {t('common.cancel')}
                 </button>
               </div>
             </form>
@@ -196,7 +226,7 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
       {configs.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Semua Konfigurasi
+            {t('config.allConfigs')}
           </h2>
           {configs.map((c) => (
             <div key={c.id} className="glass-card p-4 flex items-center justify-between">
@@ -207,16 +237,16 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
                     {c.preparationDuration}s / {c.actionDuration}s / {c.restDuration}s × {c.repetitionCount}
                   </p>
                 </div>
-                {c.isActive && <span className="badge badge-success">Aktif</span>}
+                {c.isActive && <span className="badge badge-success">{t('common.active')}</span>}
               </div>
               <div className="flex gap-2">
                 {!c.isActive && (
                   <button className="btn btn-secondary text-xs py-1.5 px-3" onClick={() => handleSetActive(c.id)}>
-                    Aktifkan
+                    {t('common.activate')}
                   </button>
                 )}
                 <button className="btn btn-ghost text-xs py-1.5 px-3" onClick={() => { setEditing(c); setShowForm(true) }}>
-                  Edit
+                  {t('common.edit')}
                 </button>
               </div>
             </div>

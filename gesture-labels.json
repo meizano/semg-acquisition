@@ -1,0 +1,62 @@
+{
+  "Phalanx distalis pollicis": {
+    "en": "Index Top",
+    "ms": "Telunjuk Bahagian Atas",
+    "id": "Telunjuk Bagian Atas"
+  },
+  "Phalanx media indicis": {
+    "en": "Index Middle",
+    "ms": "Telunjuk Bahagian Tengah",
+    "id": "Telunjuk Bagian Tengah"
+  },
+  "Phalanx proximalis indicis": {
+    "en": "Index Bottom",
+    "ms": "Telunjuk Bahagian Bawah",
+    "id": "Telunjuk Bagian Bawah"
+  },
+  "Phalanx distalis digiti medii": {
+    "en": "Middle Top",
+    "ms": "Jari Hantu Bahagian Atas",
+    "id": "Jari Tengah Bagian Atas"
+  },
+  "Phalanx media digiti medii": {
+    "en": "Middle Middle",
+    "ms": "Jari Hantu Bahagian Tengah",
+    "id": "Jari Tengah Bagian Tengah"
+  },
+  "Phalanx proximalis digiti medii": {
+    "en": "Middle Bottom",
+    "ms": "Jari Hantu Bahagian Bawah",
+    "id": "Jari Tengah Bagian Bawah"
+  },
+  "Phalanx distalis digiti anularis": {
+    "en": "Ring Top",
+    "ms": "Jari Manis Bahagian Atas",
+    "id": "Jari Manis Bagian Atas"
+  },
+  "Phalanx media digiti anularis": {
+    "en": "Ring Middle",
+    "ms": "Jari Manis Bahagian Tengah",
+    "id": "Jari Manis Bagian Tengah"
+  },
+  "Phalanx proximalis digiti anularis": {
+    "en": "Ring Bottom",
+    "ms": "Jari Manis Bahagian Bawah",
+    "id": "Jari Manis Bagian Bawah"
+  },
+  "Phalanx distalis digiti minimi": {
+    "en": "Little Top",
+    "ms": "Kelingking Bahagian Atas",
+    "id": "Kelingking Bagian Atas"
+  },
+  "Phalanx media digiti minimi": {
+    "en": "Little Middle",
+    "ms": "Kelingking Bahagian Tengah",
+    "id": "Kelingking Bagian Tengah"
+  },
+  "Phalanx proximalis digiti minimi": {
+    "en": "Little Bottom",
+    "ms": "Kelingking Bahagian Bawah",
+    "id": "Kelingking Bagian Bawah"
+  }
+}

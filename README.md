@@ -2,6 +2,10 @@
 
 🇬🇧 English · 🇮🇩 [Bahasa Indonesia](README.id.md)
 
+**Documentation (3 Languages):**
+- **Software Description:** 🇬🇧 [English](docs/SOFTWARE_DESCRIPTION.md) · 🇲🇾 [Bahasa Malaysia](docs/PENERANGAN_PERISIAN.md) · 🇮🇩 [Bahasa Indonesia](docs/DESKRIPSI_PERANGKAT_LUNAK.md)
+- **User Manual:** 🇬🇧 [English](docs/USER_MANUAL.md) · 🇲🇾 [Bahasa Malaysia](docs/MANUAL_PENGGUNA_MS.md) · 🇮🇩 [Bahasa Indonesia](docs/MANUAL_PENGGUNA.md)
+
 A data-acquisition system for recording labelled surface electromyography (sEMG) of
 12 finger-palm gestures, built for the research project *Machine Learning-Based sEMG
 Finger-Palm Gesture Classification for One-Handed Mixed Reality Text Input*.

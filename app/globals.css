@@ -1,27 +1,235 @@
 @import "tailwindcss";
 
 :root {
-  --bg-primary: #0a0e1a;
-  --bg-surface: #111827;
-  --bg-surface-hover: #1a2332;
-  --border-default: #1e293b;
-  --border-subtle: #0f172a;
+  /* Modern Web Guidance: declare light dark base and sync with <meta name="color-scheme"> */
+  color-scheme: light dark;
+
+  /* Default preset (Bio-Teal) raw light/dark tokens */
+  --bg-primary-light: #f3f7f8;
+  --bg-primary-dark: #0a0e1a;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #111827;
+  --bg-surface-hover-light: #eaf2f4;
+  --bg-surface-hover-dark: #1a2332;
+  --border-default-light: #cbd5e1;
+  --border-default-dark: #1e293b;
+  --border-subtle-light: #e2e8f0;
+  --border-subtle-dark: #0f172a;
+
+  --text-primary-light: #0f172a;
+  --text-primary-dark: #f1f5f9;
+  --text-secondary-light: #334155;
+  --text-secondary-dark: #94a3b8;
+  --text-muted-light: #64748b;
+  --text-muted-dark: #64748b;
+
+  --color-accent-light: #0d9488;
+  --color-accent-dark: #14b8a6;
+  --color-accent-strong-light: #0f766e;
+  --color-accent-strong-dark: #0d9488;
+  --color-accent-soft-light: rgba(13, 148, 136, 0.12);
+  --color-accent-soft-dark: rgba(20, 184, 166, 0.14);
 
   --color-preparation: #06b6d4;
   --color-action: #10b981;
   --color-rest: #f59e0b;
-  --color-accent: #14b8a6;
   --color-danger: #ef4444;
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  /* Adaptive tokens using CSS light-dark() */
+  --bg-primary: light-dark(var(--bg-primary-light), var(--bg-primary-dark));
+  --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+  --bg-surface-hover: light-dark(var(--bg-surface-hover-light), var(--bg-surface-hover-dark));
+  --border-default: light-dark(var(--border-default-light), var(--border-default-dark));
+  --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+  --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+  --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+  --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+  --color-accent: light-dark(var(--color-accent-light), var(--color-accent-dark));
+  --color-accent-strong: light-dark(var(--color-accent-strong-light), var(--color-accent-strong-dark));
+  --color-accent-soft: light-dark(var(--color-accent-soft-light), var(--color-accent-soft-dark));
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 
   --background: var(--bg-primary);
   --foreground: var(--text-primary);
+
+  accent-color: var(--color-accent);
+  scrollbar-color: var(--border-default) var(--bg-primary);
+}
+
+/* Reflect <meta name="color-scheme"> override back onto :root */
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+html[data-color-mode="dark"] {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+html[data-color-mode="light"] {
+  color-scheme: light;
+}
+
+/* ============================================
+   5 THEME PRESETS (each supports Light & Dark)
+   ============================================ */
+
+html[data-theme="clinical-blue"] {
+  --bg-primary-light: #f4f7fc;
+  --bg-primary-dark: #08101f;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #0f1b31;
+  --bg-surface-hover-light: #e8f0fe;
+  --bg-surface-hover-dark: #162644;
+  --border-default-light: #c7d6ec;
+  --border-default-dark: #1e3358;
+  --color-accent-light: #1d4ed8;
+  --color-accent-dark: #38bdf8;
+  --color-accent-strong-light: #1e40af;
+  --color-accent-strong-dark: #0284c7;
+  --color-accent-soft-light: rgba(29, 78, 216, 0.12);
+  --color-accent-soft-dark: rgba(56, 189, 248, 0.15);
+}
+
+html[data-theme="emerald-scope"] {
+  --bg-primary-light: #f2faf6;
+  --bg-primary-dark: #071310;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #0d1f1a;
+  --bg-surface-hover-light: #e4f5ed;
+  --bg-surface-hover-dark: #132e26;
+  --border-default-light: #bcdcc9;
+  --border-default-dark: #1a3d33;
+  --color-accent-light: #059669;
+  --color-accent-dark: #10b981;
+  --color-accent-strong-light: #047857;
+  --color-accent-strong-dark: #059669;
+  --color-accent-soft-light: rgba(5, 150, 105, 0.12);
+  --color-accent-soft-dark: rgba(16, 185, 129, 0.15);
+}
+
+html[data-theme="indigo-academic"] {
+  --bg-primary-light: #f5f5fc;
+  --bg-primary-dark: #0b0b18;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #15152b;
+  --bg-surface-hover-light: #ececfe;
+  --bg-surface-hover-dark: #1f1f3d;
+  --border-default-light: #cfd0eb;
+  --border-default-dark: #28284e;
+  --color-accent-light: #4f46e5;
+  --color-accent-dark: #818cf8;
+  --color-accent-strong-light: #4338ca;
+  --color-accent-strong-dark: #6366f1;
+  --color-accent-soft-light: rgba(79, 70, 229, 0.12);
+  --color-accent-soft-dark: rgba(129, 140, 248, 0.16);
+}
+
+/* Monokai Dark Soda (classic charcoal + pink/lime/amber highlights) */
+html[data-theme="monokai-soda"] {
+  --bg-primary-light: #faf8f5;
+  --bg-primary-dark: #222222;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #2b2b2b;
+  --bg-surface-hover-light: #f3efe8;
+  --bg-surface-hover-dark: #363636;
+  --border-default-light: #d6cfc5;
+  --border-default-dark: #454545;
+  --border-subtle-light: #e7e1d8;
+  --border-subtle-dark: #333333;
+  --text-primary-light: #222222;
+  --text-primary-dark: #f8f8f2;
+  --text-secondary-light: #4a4843;
+  --text-secondary-dark: #cfcfc2;
+  --text-muted-light: #75715e;
+  --text-muted-dark: #9c9884;
+  --color-accent-light: #d81b60;
+  --color-accent-dark: #f92672;
+  --color-accent-strong-light: #ad1457;
+  --color-accent-strong-dark: #e01e63;
+  --color-accent-soft-light: rgba(216, 27, 96, 0.12);
+  --color-accent-soft-dark: rgba(249, 38, 114, 0.18);
+  --color-action: #a6e22e;
+  --color-preparation: #66d9ef;
+  --color-rest: #fd971f;
+}
+
+/* Crimson Pulse (red accent) */
+html[data-theme="crimson-pulse"] {
+  --bg-primary-light: #fdf4f6;
+  --bg-primary-dark: #16090d;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #220f15;
+  --bg-surface-hover-light: #fce7ec;
+  --bg-surface-hover-dark: #30161f;
+  --border-default-light: #f1c0cc;
+  --border-default-dark: #4a1f2c;
+  --color-accent-light: #be123c;
+  --color-accent-dark: #fb7185;
+  --color-accent-strong-light: #9f1239;
+  --color-accent-strong-dark: #e11d48;
+  --color-accent-soft-light: rgba(190, 18, 60, 0.12);
+  --color-accent-soft-dark: rgba(251, 113, 133, 0.18);
+}
+
+/* Solar Amber (yellow/gold accent) */
+html[data-theme="solar-amber"] {
+  --bg-primary-light: #fefcf3;
+  --bg-primary-dark: #141208;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #201c0e;
+  --bg-surface-hover-light: #fbf5d9;
+  --bg-surface-hover-dark: #2d2714;
+  --border-default-light: #e5d89e;
+  --border-default-dark: #473e1d;
+  --color-accent-light: #a16207;
+  --color-accent-dark: #facc15;
+  --color-accent-strong-light: #854d0e;
+  --color-accent-strong-dark: #eab308;
+  --color-accent-soft-light: rgba(161, 98, 7, 0.13);
+  --color-accent-soft-dark: rgba(250, 204, 21, 0.18);
+}
+
+/* Sunset Copper (warm orange accent) */
+html[data-theme="sunset-copper"] {
+  --bg-primary-light: #fdf7f2;
+  --bg-primary-dark: #160d08;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #23150e;
+  --bg-surface-hover-light: #faeadf;
+  --bg-surface-hover-dark: #321e14;
+  --border-default-light: #eccbb4;
+  --border-default-dark: #4c2d1d;
+  --color-accent-light: #c2410c;
+  --color-accent-dark: #fb923c;
+  --color-accent-strong-light: #9a3412;
+  --color-accent-strong-dark: #ea580c;
+  --color-accent-soft-light: rgba(194, 65, 12, 0.12);
+  --color-accent-soft-dark: rgba(251, 146, 60, 0.18);
+}
+
+html[data-theme="high-contrast"] {
+  --bg-primary-light: #ffffff;
+  --bg-primary-dark: #020617;
+  --bg-surface-light: #f8fafc;
+  --bg-surface-dark: #0b1120;
+  --bg-surface-hover-light: #e2e8f0;
+  --bg-surface-hover-dark: #172033;
+  --border-default-light: #475569;
+  --border-default-dark: #64748b;
+  --border-subtle-light: #94a3b8;
+  --border-subtle-dark: #334155;
+  --text-primary-light: #000000;
+  --text-primary-dark: #ffffff;
+  --text-secondary-light: #1e293b;
+  --text-secondary-dark: #e2e8f0;
+  --text-muted-light: #334155;
+  --text-muted-dark: #cbd5e1;
+  --color-accent-light: #0369a1;
+  --color-accent-dark: #38bdf8;
+  --color-accent-strong-light: #075985;
+  --color-accent-strong-dark: #0ea5e9;
+  --color-accent-soft-light: rgba(3, 105, 161, 0.16);
+  --color-accent-soft-dark: rgba(56, 189, 248, 0.22);
 }
 
 @theme inline {
@@ -48,18 +256,18 @@ body {
    ============================================ */
 
 .glass-card {
-  background: rgba(17, 24, 39, 0.7);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(30, 41, 59, 0.5);
+  border: 1px solid var(--border-default);
   border-radius: 16px;
-  transition: all 0.3s ease;
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
 .glass-card:hover {
-  background: rgba(26, 35, 50, 0.8);
-  border-color: rgba(20, 184, 166, 0.3);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--bg-surface-hover) 90%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--border-default));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
 }
 
 /* ============================================
@@ -187,22 +395,24 @@ body {
    SCROLLBAR
    ============================================ */
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
 
-::-webkit-scrollbar-track {
-  background: var(--bg-primary);
-}
+  ::-webkit-scrollbar-track {
+    background: var(--bg-primary);
+  }
 
-::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 3px;
-}
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-default);
+    border-radius: 3px;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
 }
 
 /* ============================================
@@ -230,14 +440,14 @@ body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #14b8a6, #0d9488);
-  color: white;
+  background: linear-gradient(135deg, var(--color-accent), var(--color-accent-strong));
+  color: #ffffff;
   border-color: transparent;
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #0d9488, #0f766e);
-  box-shadow: 0 4px 16px rgba(20, 184, 166, 0.3);
+  filter: brightness(1.06);
+  box-shadow: 0 4px 16px var(--color-accent-soft);
   transform: translateY(-1px);
 }
 
@@ -383,4 +593,151 @@ tbody tr:last-child td {
 .badge-neutral {
   background: rgba(100, 116, 139, 0.15);
   color: #94a3b8;
+}
+
+
+/* ============================================
+   NATIVE MODAL DIALOGS (Modern Web Guidance)
+   ============================================ */
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+
+/* ============================================
+   LIGHT MODE ADAPTATION FOR DARK-FIRST TAILWIND UTILITIES
+   Keeps all existing pages readable in Light mode while preserving
+   white text on primary buttons, phase banners, and dark EMG plots.
+   ============================================ */
+
+html[data-resolved-mode="light"] .text-white {
+  color: var(--text-primary);
+}
+html[data-resolved-mode="light"] .text-white\/90,
+html[data-resolved-mode="light"] .text-white\/85,
+html[data-resolved-mode="light"] .text-white\/80 {
+  color: var(--text-primary);
+}
+html[data-resolved-mode="light"] .text-white\/75,
+html[data-resolved-mode="light"] .text-white\/70,
+html[data-resolved-mode="light"] .text-white\/65,
+html[data-resolved-mode="light"] .text-white\/60 {
+  color: var(--text-secondary);
+}
+html[data-resolved-mode="light"] .text-white\/55,
+html[data-resolved-mode="light"] .text-white\/50,
+html[data-resolved-mode="light"] .text-white\/45,
+html[data-resolved-mode="light"] .text-white\/40,
+html[data-resolved-mode="light"] .text-white\/35 {
+  color: var(--text-muted);
+}
+
+html[data-resolved-mode="light"] .bg-black\/20,
+html[data-resolved-mode="light"] .bg-black\/30,
+html[data-resolved-mode="light"] .bg-black\/35,
+html[data-resolved-mode="light"] .bg-black\/40,
+html[data-resolved-mode="light"] .bg-black\/50,
+html[data-resolved-mode="light"] .bg-black\/60,
+html[data-resolved-mode="light"] .bg-black\/80 {
+  background-color: color-mix(in srgb, var(--bg-primary) 92%, var(--border-default));
+}
+
+html[data-resolved-mode="light"] .bg-white\/5,
+html[data-resolved-mode="light"] .bg-white\/10 {
+  background-color: color-mix(in srgb, var(--bg-surface-hover) 78%, transparent);
+}
+
+html[data-resolved-mode="light"] .border-white\/5,
+html[data-resolved-mode="light"] .border-white\/10,
+html[data-resolved-mode="light"] .border-white\/15,
+html[data-resolved-mode="light"] .border-white\/20,
+html[data-resolved-mode="light"] .border-white\/25 {
+  border-color: var(--border-default);
+}
+
+html[data-resolved-mode="light"] .bg-slate-950,
+html[data-resolved-mode="light"] .bg-slate-950\/75,
+html[data-resolved-mode="light"] .bg-slate-950\/80,
+html[data-resolved-mode="light"] .bg-slate-900\/70,
+html[data-resolved-mode="light"] .bg-slate-900\/90 {
+  background-color: var(--bg-surface);
+}
+
+html[data-resolved-mode="light"] .text-teal-300,
+html[data-resolved-mode="light"] .text-teal-400 {
+  color: var(--color-accent-strong);
+}
+
+html[data-resolved-mode="light"] .text-emerald-300,
+html[data-resolved-mode="light"] .text-emerald-400 {
+  color: #047857;
+}
+
+html[data-resolved-mode="light"] .text-amber-200,
+html[data-resolved-mode="light"] .text-amber-300,
+html[data-resolved-mode="light"] .text-amber-400 {
+  color: #b45309;
+}
+
+html[data-resolved-mode="light"] .text-cyan-300,
+html[data-resolved-mode="light"] .text-cyan-400 {
+  color: #0e7490;
+}
+
+html[data-resolved-mode="light"] .text-rose-200,
+html[data-resolved-mode="light"] .text-rose-300,
+html[data-resolved-mode="light"] .text-rose-400 {
+  color: #be123c;
+}
+
+/* Preserve white text on solid accent buttons */
+html[data-resolved-mode="light"] .btn-primary,
+html[data-resolved-mode="light"] .btn-primary * {
+  color: #ffffff;
+}
+
+/* Native select options in light mode */
+html[data-resolved-mode="light"] select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Keep EMG oscilloscope canvas dark when darkPlots="true" even in Light UI */
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface {
+  color-scheme: dark;
+  background-color: #090f1d;
+  border-color: #1e293b;
+  color: #f1f5f9;
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-white {
+  color: #f1f5f9;
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-white\/75,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-white\/70,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-white\/60 {
+  color: #cbd5e1;
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .bg-black\/30,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .bg-black\/40,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .bg-black\/50,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .bg-black\/60 {
+  background-color: rgba(2, 6, 23, 0.72);
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .border-white\/10,
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .border-white\/15 {
+  border-color: rgba(148, 163, 184, 0.22);
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-emerald-300 {
+  color: #6ee7b7;
+}
+html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-teal-200 {
+  color: #99f6e4;
 }

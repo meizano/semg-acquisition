@@ -1,140 +1,201 @@
-# Manual pengguna: semg-acquisition
+# Manual Pengguna: semg-acquisition
 
-Versi Bahasa Inggris: [USER_MANUAL.md](USER_MANUAL.md)
+🇬🇧 [English](USER_MANUAL.md) · 🇲🇾 [Bahasa Malaysia](MANUAL_PENGGUNA_MS.md) · 🇮🇩 **Bahasa Indonesia**
 
-Manual ini mencakup pemasangan aplikasi web dan bridge, merekam sesi, dan memeriksa rekaman. Firmware diunggah dari `semg-device`; ikuti manual di sana terlebih dahulu.
+Deskripsi Perangkat Lunak: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENERANGAN_PERISIAN.md](PENERANGAN_PERISIAN.md) · [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md)
 
-Panduan operator lengkap dalam Bahasa Indonesia ada di `docs/PANDUAN_MANUAL_PENGGUNAAN_SISTEM.md`, dan pemasangan di PC baru ada di `docs/SETUP-ON-NEW-PC.md`.
+---
 
-## 1. Yang diperlukan
+## 1. Persyaratan & Pengkabelan Sensor
 
-- Seeed XIAO nRF52840 Sense dengan firmware dari `semg-device` sudah terunggah
-- Enam modul EMG analog "Hello sEMG", diberi daya dari **3V3** (jangan pernah 5 V)
-- Kabel USB-C untuk data (bukan kabel pengisi daya saja); laptop sebaiknya memakai baterai untuk mengurangi interferensi listrik
-- PC Windows dengan Node.js 20 atau lebih baru, Python 3, dan PostgreSQL 16
+**Perangkat Keras**
+- Seeed Studio XIAO nRF52840 atau XIAO nRF52840 Sense yang sudah di-flash firmware `semg-device` (`acquisition/emg_1khz`)
+- 6 × modul sensor sEMG analog berdaya **3V3** (jangan gunakan 5 V)
+- Kabel data USB-C (atau Bluetooth LE `XIAO-sEMG` untuk pengecekan nirkabel); sebaiknya jalankan laptop dengan baterai saat perekaman untuk menekan gangguan jala-jala 50 Hz
 
-## 2. Pasang sensor
+**Perangkat Lunak**
+- PC Windows 10/11 dengan **Node.js 20+**, **Python 3.10+**, dan **PostgreSQL 16**
 
-| Sensor | Pin XIAO |
-|---|---|
-| Sinyal kanal 1 | A0 |
-| Sinyal kanal 2 | A1 |
-| Sinyal kanal 3 | A2 |
-| Sinyal kanal 4 | A3 |
-| Sinyal kanal 5 | A4 |
-| Sinyal kanal 6 | A5 |
-| VCC semua sensor | 3V3 |
-| GND semua sensor | GND |
+**Pemetaan Pin Sensor**
 
-Kanal *n* disimpan sebagai `r<n>` (mentah) dan `p<n>` (envelope). Jika modul hanya berjalan pada 5 V, gunakan pembagi tegangan pada keluarannya. A4 dan A5 juga pin I²C; jangan hubungkan apa pun lain ke keduanya.
+| Kanal | Pin XIAO | Kolom Database | Baris Lengan Bawah (Sisi Telapak Tangan Kanan) |
+|---|---|---|---|
+| CH1 | `A0` | `r1`, `p1` | Baris 1 (4 cm dari lipatan pergelangan tangan) |
+| CH2 | `A1` | `r2`, `p2` | Baris 1 |
+| CH3 | `A2` | `r3`, `p3` | Baris 1 |
+| CH4 | `A3` | `r4`, `p4` | Baris 2 (arah siku) |
+| CH5 | `A4` | `r5`, `p5` | Baris 2 |
+| CH6 | `A5` | `r6`, `p6` | Baris 2 |
+| VCC / GND | `3V3` / `GND` | — | Catu daya 3,3 V & GND bersama |
 
-## 3. Siapkan basis data
+---
 
-1. Pasang PostgreSQL 16 dan catat kata sandi untuk pengguna `postgres`.
-2. Buat basis data:
-   ```bash
+## 2. Pengaturan Database & Aplikasi Web
+
+1. Buat database PostgreSQL:
+   ```powershell
    psql -U postgres -c "CREATE DATABASE emg_db;"
    ```
-3. Di folder proyek, pasang paket aplikasi web:
-   ```bash
+2. Pasang paket web dan buat file `.env` (jangan commit `.env` ke Git):
+   ```powershell
    npm install
    ```
-4. Buat berkas `.env` di folder proyek (tidak di-commit):
    ```env
-   DATABASE_URL="postgresql://postgres:<kata-sandi-anda>@localhost:5432/emg_db"
-   JWT_SECRET="<string acak yang panjang>"
+   DATABASE_URL="postgresql://postgres:<kata-sandi>@localhost:5432/emg_db"
+   JWT_SECRET="<string-acak-panjang>"
    ```
-5. Buat tabel dan klien Prisma:
-   ```bash
+3. Sinkronkan skema & bangun Prisma client:
+   ```powershell
    npx prisma db push
    npx prisma generate
    ```
+   > Jangan pernah menjalankan `prisma migrate reset` pada database yang berisi data rekaman.
 
-Gunakan `prisma db push`, bukan `prisma migrate dev`. Jangan pernah menjalankan `prisma migrate reset` pada basis data yang berisi rekaman: perintah itu menghapus semua tabel.
+4. **Jalankan dalam Mode Produksi (Disarankan — Cepat, Bebas Jeda Kompilasi):**
+   ```powershell
+   npm run build
+   npm run start
+   ```
+   *(Untuk pengembangan kode saja, gunakan `npm run dev`.)*
+5. Buka **http://localhost:3000/admin**. Akun bawaan pertama kali adalah `admin` / `admin123` — **segera ganti kata sandi ini sebelum merekam data partisipan sungguhan**.
 
-Untuk memulihkan cadangan (berkas `pg_dump` format kustom):
-```bash
-pg_restore -U postgres -d emg_db --no-owner emg_db_full_YYYY-MM-DD.dump
-npx prisma generate
-```
+---
 
-## 4. Jalankan aplikasi web
+## 3. Menjalankan & Mengontrol Bridge Perangkat Keras (`emg_bridge.py`)
 
-```bash
-npm run dev
-```
-
-Buka http://localhost:3000/admin. Pada kunjungan pertama dibuat akun admin dengan nama pengguna `admin` dan kata sandi `admin123`. **Ganti kata sandi sebelum data partisipan dimasukkan.**
-
-Lalu di panel admin:
-
-1. **Gesture:** tambahkan 12 gestur dan unggah video instruksi untuk setiap gestur.
-2. **Konfigurasi:** atur waktu protokol (detik persiapan, aksi, istirahat, dan jumlah repetisi), lalu aktifkan satu konfigurasi.
-
-## 5. Jalankan bridge Python
-
-```bash
+Siapkan environment Python sekali saja:
+```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Buka `emg_bridge.py` dan atur `SERIAL_PORT` ke port papan (misalnya `"COM3"`, ditampilkan di **Tools → Port** pada Arduino IDE). Lalu:
+Bridge ini bersifat **mandiri dan agnostik** — dapat dikontrol melalui **CLI** maupun **Dashboard Admin**:
 
-```bash
-python emg_bridge.py
-```
+- **Opsi A — Kontrol dari Dashboard:** Buka `/admin/device` atau `/admin`, klik **Mulai Bridge**, pilih **Auto (USB Bawaan)**, **Kabel USB (1000 Hz)**, **Bluetooth (BLE 100 Hz)**, atau **Simulator (1000 Hz)**, pilih port COM atau pindai BLE, lalu pilih kanal (`CH1–CH6`) yang dibaca/direkam.
+- **Opsi B — CLI Mandiri:**
+  ```powershell
+  # Deteksi otomatis XIAO USB (1000 Hz bawaan)
+  python emg_bridge.py --transport auto
 
-Jalankan hanya **satu** bridge pada satu waktu. Periksa http://127.0.0.1:8000/health: dengan papan terhubung, `"serialConnected"` harus `true` dan `"sampleRateHz"` mendekati 1000.
+  # Port COM USB spesifik + kanal pilihan
+  python emg_bridge.py --transport usb --serial-port COM19 --channels 1,2,3,4,5,6
 
-## 6. Rekam sesi
+  # Bluetooth LE nirkabel (100 Hz RMS)
+  python emg_bridge.py --transport ble --ble-name XIAO-sEMG
 
-1. Di panel admin, buka **Buat Sesi Baru**, masukkan data partisipan, dan pilih gestur.
-2. Buka layar sesi lalu mulai. Layar menghitung mundur, lalu berganti antara Persiapan, Aksi, dan Istirahat untuk jumlah repetisi yang dikonfigurasi.
-3. Bridge harus sudah berjalan. Bridge memberi label fase pada setiap sampel dan mengunggah sampel tersebut. Jika bridge tidak berjalan, tidak ada EMG yang disimpan untuk sesi itu.
-4. Di akhir, buka sesi di **Riwayat Sesi** untuk memeriksa jumlah sampel dan mengekspor CSV atau JSON.
+  # Simulator sintetis 1000 Hz (pengujian tanpa perangkat keras)
+  python emg_bridge.py --transport sim
 
-## 7. Verifikasi rekaman
+  # Shell interaktif CLI (ubah transport/kanal secara langsung di terminal)
+  python emg_bridge.py --interactive
+  ```
 
-Lakukan ini pada sesi uji singkat sebelum merekam partisipan.
+---
 
-**Kesehatan bridge** (http://127.0.0.1:8000/health):
+## 4. Pengecekan Perangkat Sebelum Perekaman (`/admin/device`)
 
-| Kolom | Yang diharapkan |
+Sebelum setiap sesi partisipan, buka **Cek Perangkat** (`/admin/device`):
+1. Pastikan status **ONLINE STREAMING** dan **Frekuensi Sampling** berada pada **990 – 1010 Hz** (USB) dengan `0` error CRC dan `0` sampel hilang.
+2. Minta partisipan rileks, lalu mengepalkan tangan / menekuk jari:
+   - Pastikan garis dasar berada di sekitar **1700–2200 hitungan ADC** (tidak ada kanal menempel di `0` atau `4095`).
+   - Pastikan setiap badge kanal bertuliskan **OK** (bukan **FLAT / WEAK** atau **CLIP / RAIL**).
+
+---
+
+## 5. Bahasa, Tema & Konfigurasi Protokol (`/admin/config`)
+
+1. **Bahasa:** Pilih antara **English**, **Bahasa Malaysia**, dan **Bahasa Indonesia** di sidebar atau `/admin/config`.
+   - *Menambah bahasa baru:* salin `lang/en.json` menjadi `lang/<kode>.json` (misalnya `lang/sg.json`), ubah `"lang.name"` serta terjemahannya, lalu muat ulang — bahasa baru akan otomatis muncul.
+2. **Tema & Mode Warna:** Pilih **Gelap**, **Terang**, atau **Sistem**, pilih dari 9 preset warna (*Bio-Teal*, *Monokai Dark Soda*, *Crimson Pulse*, *Solar Amber*, dll.), dan aktifkan/nonaktifkan **Pertahankan Grafik Sinyal Gelap di Mode Terang**. Pengaturan tersimpan di `settings.json`.
+3. **Protokol Timer:** Atur durasi `Persiapan` (`3 dtk`), `Aksi` (`5 dtk`), `Istirahat` (`3 dtk`), `Repetisi` (`10×`), jam batas Pagi/Sore, serta jeda istirahat otot minimum, lalu aktifkan satu konfigurasi.
+
+---
+
+## 6. Mengelola Gestur & Media Fase Istirahat (`/admin/gestures`)
+
+1. **Edit Media Fase Istirahat:** Di bagian atas `/admin/gestures`, buka **Media Fase Istirahat (Panduan Relaksasi)**.
+   - Pilih filter **Video atau Gambar**, **Video**, atau **Gambar**, unggah file Anda (`MP4/WebM/OGG` atau `PNG/JPG/WebP/GIF/AVIF`), periksa pratinjau, lalu klik **Simpan Media Istirahat**.
+   - Anda juga dapat klik **Kembalikan Video Bawaan** (`/videos/hand_relax.mp4`) atau **Gunakan Layar Bawaan**.
+2. **Tambah / Edit Gestur:** Klik **Tambah Gestur** atau **Edit** pada kartu mana pun.
+   - Pertahankan **Kode / Nama Kanonik Gestur** sesuai tabel kelas ML (`Telunjuk Atas` … `Kelingking Bawah`).
+   - Opsional mengisi nama tampilan terlokalisasi untuk setiap bahasa yang tersedia (jika kosong, Label Tampilan Utama digunakan).
+   - Unggah **Video** (thumbnail otomatis mengambil frame tengah) atau **Gambar**.
+
+---
+
+## 7. Menjalankan Sesi Perekaman
+
+### Langkah A — Buat Sesi Baru (`/admin/sessions/new`)
+1. Pilih **Sesi Pagi** atau **Sesi Sore**.
+2. Lengkapi kolom wajib partisipan: **ID Partisipan**, **Usia**, **Gender** (tombol radio), dan **Tangan Dominan** (tombol radio), plus Nama dan Catatan Klinis (opsional).
+3. Klik kartu gestur untuk memilih 1 atau seluruh 12 gestur.
+4. Seret baris di **Tangga Urutan Eksekusi** (atau gunakan `↑` / `↓`) untuk mengatur urutan perekaman, lalu klik **Buat Sesi Berurutan**.
+
+### Langkah B — Buka Layar Partisipan
+1. Di monitor partisipan, buka **http://localhost:3000/** lalu klik **Mulai Sesi** (`/session`).
+2. Layar akan **terhubung otomatis** ke sesi aktif peneliti (verifikasi ID Sesi yang tampil di layar). Kapan saja dibutuhkan, klik badge **ID Sesi** untuk berpindah sesi aktif atau memasukkan ID secara manual.
+3. Pada layar lebar, video dan timer tampil **diperbesar di tengah**, sedangkan grafik konfirmasi sinyal 6-kanal yang ringkas berada di **sisi kanan**.
+
+### Langkah C — Kontrol dari Panel Kontrol Peneliti (`/admin/sessions/[id]`)
+- **Mulai Sesi:** Memulai hitung mundur 3-2-1 (menampilkan thumbnail gestur), lalu menjalankan siklus **PERSIAPAN** biru pekat (`CONTOH AKSI`) → **AKSI** hijau → **ISTIRAHAT** kuning-oranye.
+- **Jeda / Lanjutkan (Pause / Continue):** Membekukan timer partisipan dan perekaman `emg_bridge.py` secara bersamaan sampai dilanjutkan.
+- **Ulangi (Restart):** Menghapus sampel gestur yang sedang aktif saja dan mengulang dari Repetisi #1 (gestur lain tetap aman).
+- **Gestur Sebelumnya / Pilih Gestur:** Berpindah ke gestur mana pun dalam urutan sesi partisipan.
+- **Batalkan Sesi (tombol atas):** Menghapus sesi yang belum dimulai atau sedang berjalan tanpa menghapus gestur yang sudah selesai sebelumnya.
+- **Pemantau Langsung & Audit Akhir Sesi:** Pantau tampilan Layar Partisipan secara live; setelah selesai, tinjau **Ringkasan Data & Audit Kelengkapan Langsung** tepat di bawah tombol kontrol.
+
+---
+
+## 8. Audit Kelengkapan, Windowing & Penghapusan Sesi (`/admin/status`)
+
+1. Pilih partisipan untuk meninjau kelengkapan seluruh 12 gestur.
+2. **Target Berbasis Frekuensi:**
+   - Pada **1000 Hz**, 5 dtk × 10 repetisi menargetkan **50.000 sampel AKSI** (5.000/repetisi).
+   - Rekaman legacy **200 Hz** dievaluasi terhadap target **10.000 sampel**; **BLE 100 Hz** terhadap **5.000 sampel**.
+   - Setiap baris menampilkan `Hz terukur / Hz nominal` dan memberi peringatan jika menyimpang `>10%`.
+3. **Penampil Sinyal Penuh & Windowing:** Klik **Sinyal** pada baris gestur.
+   - Klik **Windowing: AKTIF / NONAKTIF** untuk menampilkan atau menyembunyikan area berlabel `PREP`, `ACTION #1..N`, dan `REST #1..N` beserta tombol lompat cepat.
+   - Seret secara horizontal pada grafik untuk memperbesar hingga resolusi 1:1 1000 Hz; ganti tampilan antara **Envelope / Terfilter (p1–p6)** dan **ADC Mentah (r1–r6)**.
+4. **Ambil Ulang (Retake):** Klik **Ambil Ulang** pada gestur yang belum lengkap untuk membuat sesi pengambilan ulang cepat dengan biodata partisipan yang sama.
+5. **Hapus Semua Sesi (dengan Tawaran Backup):** Klik **Hapus Semua Sesi** di banner partisipan. Dialog konfirmasi menawarkan tombol **Unduh Backup Partisipan (.json)** terlebih dahulu sebelum penghapusan permanen.
+
+---
+
+## 9. Backup, Impor & Penggabungan Partisipan
+
+Di `/admin/status`, klik **Backup / Impor / Gabung**:
+- **Ekspor Backup:** Unduh file JSON portabel `semg-acquisition-backup-v1` untuk partisipan terpilih atau seluruh database.
+- **Impor Backup:** Unggah file JSON backup (atau JSON dari aplikasi lain), periksa pratinjau kering (partisipan, sesi, jumlah duplikat, sampel EMG), pilih **Gunakan ID asli**, **Gabungkan ke partisipan yang ada**, atau **ID Khusus**, pilih strategi duplikat (**Lewati duplikat** atau **Salinan baru**), lalu klik **Impor Backup Sekarang**.
+- **Gabung Partisipan:** Pindahkan seluruh sesi dari Partisipan Sumber ke Partisipan Tujuan (dengan opsi penyelarasan biodata) saat menggabungkan data dari database lain.
+
+---
+
+## 10. Mengekspor Dataset PhysioNet / GRABMyo (`/admin/dataset`)
+
+1. Buka **Ekspor Dataset** (`/admin/dataset`) dari sidebar Admin.
+2. Pilih partisipan (klik **Khusus 1000 Hz** untuk menyaring sesi legacy 200 Hz).
+3. Periksa **Aturan Pengemasan WFDB & PhysioNet**:
+   - Biarkan **De-identifikasi partisipan** aktif (`P01, P02...`; menghapus nama & timestamp asli).
+   - Biarkan **Khusus 1000 Hz**, **Hanya sesi selesai**, **Sertakan ISTIRAHAT (Gestur 13)**, dan **Buang sampel transisi** aktif untuk rilis publikasi bersih.
+   - Opsional centang **Sertakan salinan CSV kerja ter-deidentifikasi** untuk pelatihan langsung di `semg-pp-ml`.
+4. Isi **Judul Dataset**, **Versi**, **Lisensi** (`CC BY 4.0` atau `ODC-By 1.0`), **Penulis**, **Email**, **Institusi**, dan **Persetujuan Etik**.
+5. Tinjau **Checklist Kesiapan PhysioNet** di sisi kanan, lalu klik **Ekspor Dataset PhysioNet (.zip)**.
+6. Verifikasi lokal dengan Python (`pip install wfdb`):
+   ```powershell
+   # Di dalam folder ZIP hasil ekstrak
+   python physionet_load_example.py
+   ```
+
+---
+
+## 11. Pemecahan Masalah
+
+| Masalah | Penyebab & Solusi |
 |---|---|
-| `sampleRateHz` | 990 sampai 1010 |
-| `sessionDroppedSamples` | 0 |
-| `crcErrors` | 0 atau sangat rendah |
-| `uploadBatchesFailed` | 0 |
-
-**Pemeriksaan basis data** (ganti id sesi):
-
-```sql
-SELECT count(*) AS total,
-       min("sampleIndex") AS idx_min, max("sampleIndex") AS idx_max,
-       max("elapsedMs") / 1000.0 AS seconds,
-       count(*) FILTER (WHERE "isTransition") AS transition,
-       count(*) FILTER (WHERE phase = 'ACTION') AS action,
-       count(*) FILTER (WHERE phase = 'REST') AS rest
-FROM "EmgRecord" WHERE "sessionId" = '<id sesi>';
-```
-
-Lulus jika `idx_max = total - 1` (tanpa celah), `total` kira-kira `seconds × 1000`, dan `action` serta `rest` keduanya di atas nol.
-
-**Pemeriksaan sinyal:** untuk satu orang, pastikan nilai mentah berubah antara Aksi dan Istirahat. Jika nilainya berayun di seluruh rentang bahkan saat istirahat, perbaiki kontak elektroda, elektroda referensi, dan interferensi listrik terlebih dahulu.
-
-## 8. Pemecahan masalah
-
-| Masalah | Solusi |
-|---|---|
-| Bridge melaporkan port terputus | `SERIAL_PORT` salah, kabel hanya untuk pengisian daya, atau program lain memakai port (Serial Monitor, bridge kedua). |
-| `sampleRateHz` jauh di bawah 1000 | Papan menjalankan sketch lama atau keluaran teks. Unggah ulang dari `semg-device`. |
-| `crcErrors` terus naik | Kabel longgar atau hub USB. Hubungkan papan langsung ke PC. |
-| Sesi tidak memiliki baris EMG | Bridge belum berjalan saat sesi dimulai, atau aplikasi web tidak berjalan di port 3000. |
-| `Module not found: app/generated/prisma` | Jalankan `npx prisma generate`. |
-| Galat koneksi basis data | Layanan PostgreSQL berhenti, atau `DATABASE_URL` di `.env` salah. |
-| Port 3000 sedang dipakai | `npm run dev -- -p 3001`, lalu perbarui `NEXTJS_BASE_URL` di `emg_bridge.py` dan origin CORS. |
-
-## 9. Perlindungan data
-
-Rekaman, cadangan basis data, dan ekspor berisi data pribadi partisipan penelitian. Jangan di-commit ke repositori, dan jangan commit `.env`. Tangkapan layar di `docs/` tidak boleh menampilkan nama asli partisipan.
+| Bridge menampilkan **Bridge Offline** | Jalankan `emg_bridge.py` lewat Dashboard (**Mulai Bridge**) atau terminal (`python emg_bridge.py --transport auto`). |
+| Port terputus / sedang dipakai | Tutup Arduino Serial Monitor atau proses `emg_bridge.py` lain; pastikan kabel USB-C adalah kabel data. |
+| Frekuensi sampling jauh dari 1000 Hz | Pastikan papan menjalankan firmware `semg-device` v2 via USB (BLE memang didesain 100 Hz). |
+| Aplikasi terasa lambat di mode dev | Jalankan mode produksi (`npm run build && npm run start`) alih-alih `npm run dev`. |
+| Error Prisma client tidak ditemukan | Jalankan `npx prisma generate`. |
+| Layar partisipan belum mendeteksi sesi aktif | Buka sesi di Panel Kontrol Peneliti (`/admin/sessions/[id]`), atau masukkan ID Sesi secara manual. |

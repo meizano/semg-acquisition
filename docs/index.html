@@ -3,35 +3,59 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>semg-acquisition</title>
-<meta name="description" content="Recording system for labelled sEMG of 12 finger-palm gestures: 1000 Hz firmware, Python bridge and web app. Part of the thesis repositories.">
+<title>semg-acquisition — Documentation</title>
+<meta name="description" content="Trilingual documentation (English, Bahasa Malaysia, Bahasa Indonesia) for the 1000 Hz sEMG acquisition system, Python bridge, audit tools, and PhysioNet WFDB dataset exporter.">
 <style>
-:root { --fg:#1d232b; --muted:#5b6672; --bg:#ffffff; --accent:#1f6feb; --card:#f4f6f8; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#58a6ff; --card:#161b22; } }
-:root[data-theme="dark"] { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#58a6ff; --card:#161b22; }
-body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
-main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
-h1 { margin:0 0 8px; font-size:1.8rem; }
+:root { --fg:#1d232b; --muted:#5b6672; --bg:#ffffff; --accent:#0f766e; --card:#f4f6f8; --border:#dde3ea; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#2dd4bf; --card:#161b22; --border:#30363d; } }
+:root[data-theme="dark"] { --fg:#e6edf3; --muted:#9aa7b4; --bg:#0d1117; --accent:#2dd4bf; --card:#161b22; --border:#30363d; }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+main { max-width:820px; margin:0 auto; padding:32px 16px 64px; }
+h1 { margin:0 0 8px; font-size:1.9rem; }
+h2 { margin:28px 0 10px; font-size:1.25rem; }
 p.lead { color:var(--muted); margin:0 0 24px; }
-a { color:var(--accent); }
-.card { background:var(--card); border-radius:10px; padding:16px 18px; margin:12px 0; }
-code { font-size:.92em; }
+a { color:var(--accent); text-decoration:none; font-weight:600; }
+a:hover { text-decoration:underline; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; margin:16px 0; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
+.card ul { margin:8px 0 0; padding-left:18px; }
+.card li { margin:4px 0; }
+code { font-size:.9em; }
 </style>
 </head>
 <body>
 <main>
   <h1>semg-acquisition</h1>
-  <p class="lead">Recording system for labelled sEMG of 12 finger-palm gestures: 1000 Hz firmware, Python bridge and web app. Part of the thesis repositories.</p>
-  <div class="card"><strong>Firmware</strong><br>Samples six sEMG channels at 1000 Hz on the XIAO nRF52840 and streams them over USB. The firmware now lives in semg-device.</div>
-  <div class="card"><strong>Python bridge</strong><br>Reads the USB stream, attaches the protocol phase (Preparation, Action, Rest) to each sample, and uploads it.</div>
-  <div class="card"><strong>Web app</strong><br>Guides participants through each session, manages participants, and stores data in PostgreSQL.</div>
-  <h2>Documentation</h2>
-  <ul>
-    <li><a href="PANDUAN_MANUAL_PENGGUNAAN_SISTEM.md">User manual (Bahasa Indonesia)</a></li>
-    <li><a href="SETUP-ON-NEW-PC.md">Setup on a new PC</a></li>
-    <li><a href="USB-RECORDING-GUIDE.md">USB recording guide</a></li>
-  </ul>
-  <p class="lead">Repository: <a href="https://github.com/meizano/semg-acquisition">https://github.com/meizano/semg-acquisition</a></p>
+  <p class="lead">Trilingual documentation (English · Bahasa Malaysia · Bahasa Indonesia) for the 1000 Hz sEMG acquisition web app, standalone hardware bridge, signal audit viewer, and PhysioNet / GRABMyo WFDB dataset exporter.</p>
+
+  <div class="grid">
+    <div class="card">
+      <strong>Software Description / Architecture</strong>
+      <ul>
+        <li><a href="SOFTWARE_DESCRIPTION.md">🇬🇧 English (SOFTWARE_DESCRIPTION.md)</a></li>
+        <li><a href="PENERANGAN_PERISIAN.md">🇲🇾 Bahasa Malaysia (PENERANGAN_PERISIAN.md)</a></li>
+        <li><a href="DESKRIPSI_PERANGKAT_LUNAK.md">🇮🇩 Bahasa Indonesia (DESKRIPSI_PERANGKAT_LUNAK.md)</a></li>
+      </ul>
+    </div>
+    <div class="card">
+      <strong>User Manual &amp; Operator Guide</strong>
+      <ul>
+        <li><a href="USER_MANUAL.md">🇬🇧 English (USER_MANUAL.md)</a></li>
+        <li><a href="MANUAL_PENGGUNA_MS.md">🇲🇾 Bahasa Malaysia (MANUAL_PENGGUNA_MS.md)</a></li>
+        <li><a href="MANUAL_PENGGUNA.md">🇮🇩 Bahasa Indonesia (MANUAL_PENGGUNA.md)</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Additional Guides</h2>
+  <div class="card">
+    <ul>
+      <li><a href="USB-RECORDING-GUIDE.md">USB 1000 Hz Recording &amp; Hardware Guide</a></li>
+      <li><a href="PANDUAN_MANUAL_PENGGUNAAN_SISTEM.md">Extended Operator Manual with Screenshots (Bahasa Indonesia)</a></li>
+    </ul>
+  </div>
+
+  <p class="lead" style="margin-top:24px">Repository: <a href="https://github.com/meizano/semg-acquisition">https://github.com/meizano/semg-acquisition</a></p>
 </main>
 </body>
 </html>
