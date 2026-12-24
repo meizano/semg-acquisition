@@ -1,6 +1,12 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Completeness & Quality Audit | EMG Acquisition Guide',
+}
 import { ensureAdmin } from '@/app/lib/auth'
 import ParticipantStatusAudit from '@/app/components/admin/ParticipantStatusAudit'
+import { readAppSettings } from '@/app/lib/i18n-server'
 
 export default async function AdminStatusPage({
   searchParams,
@@ -47,10 +53,13 @@ export default async function AdminStatusPage({
 
   const participants = Array.from(participantMap.values())
 
+  const { actionSignalGuard } = readAppSettings()
+
   return (
     <ParticipantStatusAudit
       participants={participants}
       initialParticipantId={targetId}
+      initialActionSignalGuard={actionSignalGuard}
     />
   )
 }

@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Admin Dashboard | EMG Acquisition Guide',
+}
 import { ensureAdmin } from '@/app/lib/auth'
 import Link from 'next/link'
 import { Hand, BarChart3, CheckCircle2, RotateCw, Layers, Activity } from 'lucide-react'

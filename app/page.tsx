@@ -7,8 +7,11 @@ export default async function HomePage() {
   const { t } = await getServerI18n()
   return (
     <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+      <a href="#main-content" className="skip-link visually-hidden">
+        {t('a11y.skipToContent')}
+      </a>
       {/* Background Effects */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none">
+      <div className="fixed inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
         <div
           className="absolute top-1/4 right-1/4 w-96 h-96 rounded-full opacity-5"
           style={{ background: 'radial-gradient(circle, var(--color-accent), transparent)' }}
@@ -51,7 +54,7 @@ export default async function HomePage() {
       </header>
 
       {/* Hero */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-6">
+      <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 flex items-center justify-center px-6 outline-none">
         <div className="text-center max-w-2xl">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full mb-6 text-xs font-medium"
             style={{ background: 'rgba(20, 184, 166, 0.1)', border: '1px solid rgba(20, 184, 166, 0.2)', color: 'var(--color-accent)' }}>

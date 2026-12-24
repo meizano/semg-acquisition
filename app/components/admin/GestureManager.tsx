@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useId, useState, useRef } from 'react'
 import { createGesture, updateGesture, deleteGesture } from '@/app/lib/actions'
 import {
   Hand,
@@ -18,6 +18,7 @@ import {
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 import VideoMidThumbnail, { useVideoMidThumbnail } from '@/app/components/session/VideoMidThumbnail'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
+import AccessibleDialog from '@/app/components/a11y/AccessibleDialog'
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   ALLOWED_MEDIA_ACCEPT,
@@ -54,6 +55,7 @@ export default function GestureManager({
   const [gestures, setGestures] = useState(initialGestures)
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<Gesture | null>(null)
+  const gestureDialogTitleId = useId()
   const [uploading, setUploading] = useState(false)
   const [videoPreview, setVideoPreview] = useState<string | null>(null)
   const [previewMime, setPreviewMime] = useState<string | null>(null)
@@ -460,16 +462,20 @@ export default function GestureManager({
         )}
       </div>
 
-      {/* Form Modal (Add / Edit Gesture) */}
-      {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)' }}>
-          <div
-            className="glass-card p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto animate-slide-up"
-            style={{ background: 'var(--bg-surface)' }}
-          >
-            <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-              {editing ? t('gestures.modalEdit') : t('gestures.modalAdd')}
-            </h2>
+      {/* Form Modal (Add / Edit Gesture — Native <dialog>) */}
+      <AccessibleDialog
+        open={showForm}
+        onClose={() => { setShowForm(false); setEditing(null) }}
+        labelledBy={gestureDialogTitleId}
+        maxWidthClass="max-w-lg"
+      >
+        <div
+          className="glass-card p-6 w-full animate-slide-up"
+          style={{ background: 'var(--bg-surface)' }}
+        >
+          <h2 id={gestureDialogTitleId} className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
+            {editing ? t('gestures.modalEdit') : t('gestures.modalAdd')}
+          </h2>
             <form key={editing?.id ?? 'new'} action={handleSubmit} className="space-y-4">
               <div>
                 <label className="label flex items-center gap-1.5">
@@ -656,9 +662,8 @@ export default function GestureManager({
                 </button>
               </div>
             </form>
-          </div>
         </div>
-      )}
+      </AccessibleDialog>
 
       {/* Gesture Grid */}
       {gestures.length === 0 ? (

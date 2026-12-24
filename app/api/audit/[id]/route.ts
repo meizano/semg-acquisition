@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/app/lib/prisma'
 import { formatGender, formatDominantHand } from '@/app/lib/export'
+import { evaluateRecordedActionQuality, type SignalAlertType } from '@/app/lib/signal-quality'
 
 export async function GET(
   request: NextRequest,
@@ -73,7 +74,15 @@ export async function GET(
     const targetSessionIds = Array.from(new Set(Array.from(selectedByGesture.values()).map((s) => s.id)))
     const actionAggMap = new Map<
       string,
-      { actualActionSamples: number; activeSamples: number; activeSecondsCovered: number }
+      {
+        actualActionSamples: number
+        activeSamples: number
+        activeSecondsCovered: number
+        actionAvgRms: number | null
+        restAvgRms: number | null
+        clippedActionSamples: number
+        flatActionSamples: number
+      }
     >()
     const rateAggMap = new Map<
       string,
@@ -89,16 +98,35 @@ export async function GET(
             actualActionSamples: number
             activeSamples: number
             activeSecondsCovered: number
+            actionAvgRms: number | null
+            restAvgRms: number | null
+            clippedActionSamples: number
+            flatActionSamples: number
           }>
         >`
           SELECT
             "sessionId",
-            COUNT(*)::int AS "actualActionSamples",
-            COUNT(*) FILTER (WHERE p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10)::int AS "activeSamples",
-            COUNT(DISTINCT FLOOR("elapsedMs" / 1000.0)) FILTER (WHERE p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10)::int AS "activeSecondsCovered"
+            COUNT(*) FILTER (WHERE phase = 'ACTION')::int AS "actualActionSamples",
+            COUNT(*) FILTER (WHERE phase = 'ACTION' AND (p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10))::int AS "activeSamples",
+            COUNT(DISTINCT FLOOR("elapsedMs" / 1000.0)) FILTER (WHERE phase = 'ACTION' AND (p1 > 10 OR p2 > 10 OR p3 > 10 OR p4 > 10 OR p5 > 10 OR p6 > 10))::int AS "activeSecondsCovered",
+            AVG(SQRT(GREATEST(0.0, p1, p2, p3, p4, p5, p6))) FILTER (WHERE phase = 'ACTION')::double precision AS "actionAvgRms",
+            AVG(SQRT(GREATEST(0.0, p1, p2, p3, p4, p5, p6))) FILTER (WHERE phase = 'REST')::double precision AS "restAvgRms",
+            COUNT(*) FILTER (
+              WHERE phase = 'ACTION' AND (
+                r1 >= 4090 OR (r1 > 0 AND r1 <= 5) OR
+                r2 >= 4090 OR (r2 > 0 AND r2 <= 5) OR
+                r3 >= 4090 OR (r3 > 0 AND r3 <= 5) OR
+                r4 >= 4090 OR (r4 > 0 AND r4 <= 5) OR
+                r5 >= 4090 OR (r5 > 0 AND r5 <= 5) OR
+                r6 >= 4090 OR (r6 > 0 AND r6 <= 5)
+              )
+            )::int AS "clippedActionSamples",
+            COUNT(*) FILTER (
+              WHERE phase = 'ACTION' AND GREATEST(p1, p2, p3, p4, p5, p6) < 4.0
+            )::int AS "flatActionSamples"
           FROM "EmgRecord"
           WHERE "sessionId" = ANY(${targetSessionIds}::text[])
-            AND phase = 'ACTION'
+            AND phase IN ('ACTION', 'REST')
           GROUP BY "sessionId"
         `,
         prisma.$queryRaw<
@@ -136,6 +164,10 @@ export async function GET(
           actualActionSamples: Number(r.actualActionSamples),
           activeSamples: Number(r.activeSamples),
           activeSecondsCovered: Number(r.activeSecondsCovered),
+          actionAvgRms: r.actionAvgRms !== null ? Math.round(Number(r.actionAvgRms) * 10) / 10 : null,
+          restAvgRms: r.restAvgRms !== null ? Math.round(Number(r.restAvgRms) * 10) / 10 : null,
+          clippedActionSamples: Number(r.clippedActionSamples),
+          flatActionSamples: Number(r.flatActionSamples),
         })
       }
       for (const r of rateRows) {
@@ -194,6 +226,11 @@ export async function GET(
           rating: 'MISSING',
           ratingLabel: 'Belum Direkam',
           recommendation: 'Perlu Pengambilan Data',
+          actionAvgRms: null as number | null,
+          restAvgRms: null as number | null,
+          actionRestRatio: null as number | null,
+          clippedActionPct: 0,
+          signalWarning: 'NONE' as SignalAlertType,
         }
       }
 
@@ -235,6 +272,23 @@ export async function GET(
       const activeSamples = agg?.activeSamples ?? 0
       const idleSamples = actualActionSamples - activeSamples
       const activeSecondsCovered = agg?.activeSecondsCovered ?? 0
+      const actionAvgRms = agg?.actionAvgRms ?? null
+      const restAvgRms = agg?.restAvgRms ?? null
+      const clippedActionPct =
+        actualActionSamples > 0
+          ? Math.round(((agg?.clippedActionSamples ?? 0) / actualActionSamples) * 1000) / 10
+          : 0
+      const flatActionPct =
+        actualActionSamples > 0
+          ? Math.round(((agg?.flatActionSamples ?? 0) / actualActionSamples) * 1000) / 10
+          : 0
+      const signalEval = evaluateRecordedActionQuality({
+        actionSamples: actualActionSamples,
+        actionAvgRms,
+        restAvgRms,
+        clippedPct: clippedActionPct,
+        flatPct: flatActionPct,
+      })
 
       // Completeness percentage (capped at 100%)
       const completenessPct =
@@ -282,6 +336,11 @@ export async function GET(
         rating,
         ratingLabel,
         recommendation,
+        actionAvgRms,
+        restAvgRms,
+        actionRestRatio: signalEval.ratio,
+        clippedActionPct,
+        signalWarning: signalEval.warning,
       }
     })
 

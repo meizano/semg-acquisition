@@ -21,6 +21,7 @@ export async function POST(
       countdownValue: body.countdownValue ?? null,
       countdownKind: body.countdownKind ?? null,
       videoPlaying: Boolean(body.videoPlaying),
+      signalAlert: body.signalAlert ?? null,
     })
     return NextResponse.json({ ok: true })
   } catch {

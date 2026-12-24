@@ -73,8 +73,14 @@ export default async function SessionRunnerPage({ params }: { params: Promise<{ 
     },
   }
 
-  const { restMediaUrl } = readAppSettings()
+  const { restMediaUrl, actionSignalGuard } = readAppSettings()
 
-  return <SessionRunner session={serialized} restMediaUrl={restMediaUrl} />
+  return (
+    <SessionRunner
+      session={serialized}
+      restMediaUrl={restMediaUrl}
+      initialActionSignalGuard={actionSignalGuard}
+    />
+  )
 }
 

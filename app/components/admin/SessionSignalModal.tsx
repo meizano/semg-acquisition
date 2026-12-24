@@ -12,8 +12,11 @@ import {
   AlertTriangle,
   Loader2,
   Layers,
+  ShieldAlert,
+  ShieldOff,
 } from 'lucide-react'
 import { EMG_CHANNEL_COLORS } from '@/app/components/emg/LiveSignalPlot'
+import type { SignalAlertType } from '@/app/lib/signal-quality'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 
@@ -34,6 +37,10 @@ interface PhaseSegment {
   startMs: number
   endMs: number
   sampleCount: number
+  avgRms?: number | null
+  clippedPct?: number
+  warning?: SignalAlertType
+  ratio?: number | null
 }
 
 interface ChannelSummary {
@@ -67,6 +74,8 @@ interface SessionSignalResponse {
     msMax: number
     durationMs: number
     estimatedRateHz: number
+    restBaselineRms?: number | null
+    flaggedActionSegments?: number
     phaseCounts: {
       PREPARATION: number
       ACTION: number
@@ -89,6 +98,7 @@ interface SessionSignalResponse {
 interface SessionSignalModalProps {
   sessionId: string | null
   gestureLabel?: string
+  defaultShowActionWarnings?: boolean
   onClose: () => void
 }
 
@@ -154,6 +164,7 @@ function formatSec(ms: number): string {
 export default function SessionSignalModal({
   sessionId,
   gestureLabel,
+  defaultShowActionWarnings = true,
   onClose,
 }: SessionSignalModalProps) {
   const { t, locale, getGestureLabel } = useI18n()
@@ -168,6 +179,10 @@ export default function SessionSignalModal({
   const [signalType, setSignalType] = useState<'proc' | 'raw'>('proc')
   const [selectedChannels, setSelectedChannels] = useState<boolean[]>([true, true, true, true, true, true])
   const [showWindowing, setShowWindowing] = useState(true)
+  const [showActionWarnings, setShowActionWarnings] = useState(defaultShowActionWarnings)
+  useEffect(() => {
+    setShowActionWarnings(defaultShowActionWarnings)
+  }, [defaultShowActionWarnings])
   const [viewRange, setViewRange] = useState<{ startMs: number; endMs: number } | null>(null)
   const [hoverInfo, setHoverInfo] = useState<{
     tMs: number
@@ -311,29 +326,66 @@ export default function SessionSignalModal({
       const span = winEnd - winStart
       const xOf = (tMs: number) => PAD_L + ((tMs - winStart) / span) * plotW
 
-      // 1. Toggleable Gesture / Rest Windowing overlay (shaded bands + dashed boundaries + labels)
+      // 1. Toggleable Gesture / Rest Windowing overlay + Action Signal Warning highlights
       const labeledSegments = labelPhaseSegments(data.phaseSegments)
-      if (showWindowing) {
+      if (showWindowing || showActionWarnings) {
         for (const seg of labeledSegments) {
           if (seg.endMs < winStart || seg.startMs > winEnd) continue
           const x1 = Math.max(PAD_L, xOf(seg.startMs))
           const x2 = Math.min(PAD_L + plotW, xOf(seg.endMs))
           const segW = x2 - x1
-          if (segW > 0) {
+          if (segW <= 0) continue
+
+          const segWarn = showActionWarnings && seg.phase === 'ACTION' && seg.warning && seg.warning !== 'NONE'
+            ? seg.warning
+            : null
+          const isWarnCritical = segWarn === 'SENSOR_CONTACT' || segWarn === 'NO_DATA'
+          const accentColor = segWarn
+            ? isWarnCritical
+              ? '#f43f5e'
+              : '#f97316'
+            : PHASE_SOLID[seg.phase]
+          const bgColor = segWarn
+            ? isWarnCritical
+              ? 'rgba(244, 63, 94, 0.24)'
+              : 'rgba(249, 115, 22, 0.22)'
+            : PHASE_BG[seg.phase]
+
+          if (showWindowing || segWarn) {
             // Shaded region
-            ctx.fillStyle = PHASE_BG[seg.phase]
+            ctx.fillStyle = bgColor
             ctx.fillRect(x1, 0, segW, plotH)
 
+            // Diagonal warning hatch lines on flagged ACTION windows so they stand out immediately
+            if (segWarn) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x1, 0, segW, plotH)
+              ctx.clip()
+              ctx.strokeStyle = isWarnCritical
+                ? 'rgba(244, 63, 94, 0.28)'
+                : 'rgba(249, 115, 22, 0.28)'
+              ctx.lineWidth = 1.2
+              const step = 14
+              for (let sx = x1 - plotH; sx < x2 + plotH; sx += step) {
+                ctx.beginPath()
+                ctx.moveTo(sx, plotH)
+                ctx.lineTo(sx + plotH, 0)
+                ctx.stroke()
+              }
+              ctx.restore()
+            }
+
             // Top solid color accent strip
-            ctx.fillStyle = PHASE_SOLID[seg.phase]
-            ctx.fillRect(x1, 0, segW, 3)
+            ctx.fillStyle = accentColor
+            ctx.fillRect(x1, 0, segW, segWarn ? 4 : 3)
 
             // Dashed vertical boundary line at segment start
             if (seg.startMs > winStart && x1 > PAD_L + 1) {
               ctx.save()
-              ctx.strokeStyle = PHASE_SOLID[seg.phase]
-              ctx.globalAlpha = 0.65
-              ctx.lineWidth = 1
+              ctx.strokeStyle = accentColor
+              ctx.globalAlpha = segWarn ? 0.85 : 0.65
+              ctx.lineWidth = segWarn ? 1.5 : 1
               ctx.setLineDash([4, 3])
               ctx.beginPath()
               ctx.moveTo(Math.round(x1) + 0.5, 0)
@@ -346,16 +398,25 @@ export default function SessionSignalModal({
             if (segW >= 34) {
               ctx.save()
               ctx.font = 'bold 10px ui-monospace, monospace'
-              const txt = segW >= 68 ? seg.label : seg.shortLabel
+              const warnSuffix =
+                segWarn === 'POSSIBLY_REST'
+                  ? ' ≈REST'
+                  : segWarn === 'SENSOR_CONTACT'
+                  ? ' FAULT'
+                  : segWarn === 'NO_DATA'
+                  ? ' NO DATA'
+                  : ''
+              const baseTxt = segW >= 68 ? seg.label : seg.shortLabel
+              const txt = segWarn ? `⚠ ${segW >= 95 ? `${seg.shortLabel}${warnSuffix}` : seg.shortLabel}` : baseTxt
               const tw = ctx.measureText(txt).width
               const pillW = Math.min(segW - 4, tw + 10)
               const pillX = x1 + (segW - pillW) / 2
-              ctx.fillStyle = 'rgba(2, 6, 23, 0.78)'
+              ctx.fillStyle = segWarn ? 'rgba(24, 10, 6, 0.9)' : 'rgba(2, 6, 23, 0.78)'
               ctx.fillRect(pillX, 5, pillW, 15)
-              ctx.strokeStyle = PHASE_SOLID[seg.phase]
+              ctx.strokeStyle = accentColor
               ctx.lineWidth = 1
               ctx.strokeRect(pillX + 0.5, 5.5, pillW - 1, 14)
-              ctx.fillStyle = PHASE_SOLID[seg.phase]
+              ctx.fillStyle = accentColor
               ctx.textAlign = 'center'
               ctx.fillText(txt, x1 + segW / 2, 16)
               ctx.restore()
@@ -481,7 +542,7 @@ export default function SessionSignalModal({
     const onResize = () => render()
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [data, signalType, selectedChannels, showWindowing])
+  }, [data, signalType, selectedChannels, showWindowing, showActionWarnings])
 
   const handleZoom = (factor: number) => {
     if (!data) return
@@ -751,6 +812,28 @@ export default function SessionSignalModal({
                     />
                   </div>
 
+                  {/* Action ≈ Rest / Sensor Fault Highlight Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setShowActionWarnings((v) => !v)}
+                    aria-pressed={showActionWarnings}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      showActionWarnings
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                        : 'bg-black/40 border-white/15 text-white/55 hover:text-white'
+                    }`}
+                    title={t('signalGuard.toggleTooltip')}
+                  >
+                    {showActionWarnings ? (
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+                    ) : (
+                      <ShieldOff className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {t('signalGuard.shortLabel')}: {showActionWarnings ? t('common.on') : t('common.off')}
+                    </span>
+                  </button>
+
                   {/* Channel toggles */}
                   <div className="flex items-center gap-1 flex-wrap">
                     {[0, 1, 2, 3, 4, 5].map((c) => {
@@ -786,18 +869,19 @@ export default function SessionSignalModal({
                     onClick={() => handlePan(-1)}
                     disabled={!isZoomed || loading}
                     className="btn btn-ghost text-xs p-1.5 border border-white/10 disabled:opacity-35"
-                    title="Geser ke kiri"
+                    aria-label={t('a11y.panLeft')}
+                    title={t('a11y.panLeft')}
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    <ChevronLeft aria-hidden="true" className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleZoom(0.45)}
                     disabled={loading}
                     className="btn btn-ghost text-xs px-2 py-1.5 border border-white/10 flex items-center gap-1"
-                    title="Perbesar (zoom in)"
+                    title={t('signalModal.zoomIn')}
                   >
-                    <ZoomIn className="w-3.5 h-3.5" />
+                    <ZoomIn aria-hidden="true" className="w-3.5 h-3.5" />
                     <span>{t('signalModal.zoomIn')}</span>
                   </button>
                   <button
@@ -807,7 +891,7 @@ export default function SessionSignalModal({
                     className="btn btn-ghost text-xs px-2 py-1.5 border border-white/10 flex items-center gap-1 disabled:opacity-35"
                     title={t('signalModal.zoomOut')}
                   >
-                    <ZoomOut className="w-3.5 h-3.5" />
+                    <ZoomOut aria-hidden="true" className="w-3.5 h-3.5" />
                     <span>{t('signalModal.zoomOut')}</span>
                   </button>
                   <button
@@ -815,8 +899,10 @@ export default function SessionSignalModal({
                     onClick={() => handlePan(1)}
                     disabled={!isZoomed || loading}
                     className="btn btn-ghost text-xs p-1.5 border border-white/10 disabled:opacity-35"
+                    aria-label={t('a11y.panRight')}
+                    title={t('a11y.panRight')}
                   >
-                    <ChevronRight className="w-4 h-4" />
+                    <ChevronRight aria-hidden="true" className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
@@ -875,14 +961,22 @@ export default function SessionSignalModal({
                       data.summary.durationMs > 0
                         ? Math.max(0.3, ((seg.endMs - seg.startMs) / data.summary.durationMs) * 100)
                         : 100
+                    const segWarn = showActionWarnings && seg.phase === 'ACTION' && seg.warning && seg.warning !== 'NONE'
+                      ? seg.warning
+                      : null
+                    const barColor = segWarn
+                      ? segWarn === 'POSSIBLY_REST'
+                        ? '#f97316'
+                        : '#f43f5e'
+                      : PHASE_SOLID[seg.phase]
                     return (
                       <div
                         key={i}
-                        className="absolute top-0 bottom-0 opacity-70"
+                        className="absolute top-0 bottom-0 opacity-80"
                         style={{
                           left: `${leftPct}%`,
                           width: `${widthPct}%`,
-                          background: PHASE_SOLID[seg.phase],
+                          background: barColor,
                         }}
                       />
                     )
@@ -897,6 +991,35 @@ export default function SessionSignalModal({
                   />
                 </div>
 
+                {/* Action Warning Summary Banner */}
+                {showActionWarnings && (data.summary.flaggedActionSegments ?? 0) > 0 && (() => {
+                  const labeled = labelPhaseSegments(data.phaseSegments)
+                  const totalAct = labeled.filter((s) => s.phase === 'ACTION').length
+                  const flaggedAct = labeled.filter((s) => s.phase === 'ACTION' && s.warning && s.warning !== 'NONE')
+                  const restLikeCount = flaggedAct.filter((s) => s.warning === 'POSSIBLY_REST').length
+                  const faultCount = flaggedAct.length - restLikeCount
+                  return (
+                    <div className="rounded-xl px-3.5 py-2.5 bg-amber-500/15 border border-amber-400/45 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 text-amber-200 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span>
+                          {t('signalGuard.modalSummary', {
+                            flagged: String(flaggedAct.length),
+                            total: String(Math.max(totalAct, flaggedAct.length)),
+                          })}
+                          {restLikeCount > 0 ? ` (${restLikeCount} ≈ REST` : ''}
+                          {restLikeCount > 0 && faultCount > 0 ? `, ${faultCount} contact/clip)` : restLikeCount > 0 ? ')' : faultCount > 0 ? ` (${faultCount} contact/clip)` : ''}
+                        </span>
+                      </div>
+                      {data.summary.restBaselineRms !== null && data.summary.restBaselineRms !== undefined && (
+                        <span className="font-mono text-[11px] text-amber-100/85">
+                          REST baseline: {data.summary.restBaselineRms.toFixed(1)} RMS
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
+
                 {/* Clickable Gesture / Rest Window Jump Chips (when Windowing is enabled) */}
                 {showWindowing && data.phaseSegments.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -905,6 +1028,23 @@ export default function SessionSignalModal({
                         isZoomed &&
                         Math.abs(data.window.startMs - seg.startMs) < 350 &&
                         Math.abs(data.window.endMs - seg.endMs) < 350
+                      const segWarn = showActionWarnings && seg.phase === 'ACTION' && seg.warning && seg.warning !== 'NONE'
+                        ? seg.warning
+                        : null
+                      const chipSolid = segWarn
+                        ? segWarn === 'POSSIBLY_REST'
+                          ? '#f97316'
+                          : '#f43f5e'
+                        : PHASE_SOLID[seg.phase]
+                      const chipBg = segWarn
+                        ? segWarn === 'POSSIBLY_REST'
+                          ? 'rgba(249, 115, 22, 0.22)'
+                          : 'rgba(244, 63, 94, 0.24)'
+                        : PHASE_BG[seg.phase]
+                      const rmsHint =
+                        seg.avgRms !== null && seg.avgRms !== undefined
+                          ? ` · RMS ${seg.avgRms.toFixed(1)}${seg.ratio !== null && seg.ratio !== undefined ? ` (${seg.ratio.toFixed(2)}× REST)` : ''}`
+                          : ''
                       return (
                         <button
                           key={`${seg.phase}-${seg.startMs}-${i}`}
@@ -918,13 +1058,13 @@ export default function SessionSignalModal({
                           }}
                           className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-all cursor-pointer"
                           style={{
-                            background: isActiveWin ? PHASE_SOLID[seg.phase] : PHASE_BG[seg.phase],
-                            color: isActiveWin ? '#ffffff' : PHASE_SOLID[seg.phase],
-                            border: `1px solid ${PHASE_SOLID[seg.phase]}`,
+                            background: isActiveWin ? chipSolid : chipBg,
+                            color: isActiveWin ? '#ffffff' : chipSolid,
+                            border: `1px solid ${chipSolid}`,
                           }}
-                          title={`${seg.label}: ${formatSec(seg.startMs)} – ${formatSec(seg.endMs)} (${seg.sampleCount.toLocaleString(locale)} ${t('signalModal.samples')})`}
+                          title={`${seg.label}: ${formatSec(seg.startMs)} – ${formatSec(seg.endMs)} (${seg.sampleCount.toLocaleString(locale)} ${t('signalModal.samples')})${rmsHint}`}
                         >
-                          {seg.shortLabel}
+                          {segWarn ? `⚠ ${seg.shortLabel}` : seg.shortLabel}
                         </button>
                       )
                     })}
@@ -936,7 +1076,12 @@ export default function SessionSignalModal({
               <div className="emg-plot-surface relative rounded-xl border border-white/15 bg-black/60 p-2 select-none">
                 <canvas
                   ref={canvasRef}
-                  aria-label="Grafik sinyal lengkap seluruh sesi 6 channel"
+                  role="img"
+                  aria-label={t('a11y.sessionChartLabel', {
+                    samples: data.summary.totalSamples.toLocaleString(locale),
+                    rate: String(data.summary.estimatedRateHz),
+                    flagged: String(data.summary.flaggedActionSegments ?? 0),
+                  })}
                   onPointerDown={handleCanvasPointerDown}
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}

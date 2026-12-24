@@ -11,20 +11,23 @@ import {
 interface ThemeContextValue extends ThemeSettings {
   resolvedMode: 'dark' | 'light'
   systemMode: 'dark' | 'light'
+  xrAccessibleMode: boolean
   saving: boolean
-  updateTheme: (patch: Partial<ThemeSettings>) => Promise<void>
+  updateTheme: (patch: Partial<ThemeSettings> & { xrAccessibleMode?: boolean }) => Promise<void>
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 interface ThemeProviderProps {
   initialTheme: ThemeSettings
+  initialXrMode?: boolean
   children: React.ReactNode
 }
 
 function applyDomTheme(
   settings: ThemeSettings,
-  resolvedMode: 'dark' | 'light'
+  resolvedMode: 'dark' | 'light',
+  xrAccessibleMode: boolean
 ) {
   if (typeof document === 'undefined') return
   const html = document.documentElement
@@ -32,6 +35,7 @@ function applyDomTheme(
   html.dataset.colorMode = settings.colorMode
   html.dataset.resolvedMode = resolvedMode
   html.dataset.darkPlots = settings.darkPlots ? 'true' : 'false'
+  html.dataset.xrMode = xrAccessibleMode ? 'true' : 'false'
 
   let meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
   if (!meta) {
@@ -42,8 +46,9 @@ function applyDomTheme(
   meta.content = colorModeToMetaContent(settings.colorMode)
 }
 
-export function ThemeProvider({ initialTheme, children }: ThemeProviderProps) {
+export function ThemeProvider({ initialTheme, initialXrMode = false, children }: ThemeProviderProps) {
   const [settings, setSettings] = useState<ThemeSettings>(initialTheme)
+  const [xrAccessibleMode, setXrAccessibleMode] = useState(initialXrMode)
   const [systemMode, setSystemMode] = useState<'dark' | 'light'>('dark')
   const [saving, setSaving] = useState(false)
 
@@ -61,34 +66,44 @@ export function ThemeProvider({ initialTheme, children }: ThemeProviderProps) {
     settings.colorMode === 'system' ? systemMode : settings.colorMode
 
   useEffect(() => {
-    applyDomTheme(settings, resolvedMode)
-  }, [settings, resolvedMode])
+    applyDomTheme(settings, resolvedMode, xrAccessibleMode)
+  }, [settings, resolvedMode, xrAccessibleMode])
 
-  const updateTheme = useCallback(async (patch: Partial<ThemeSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }))
-    setSaving(true)
-    try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      })
-    } catch {
-      // keep optimistic UI update
-    } finally {
-      setSaving(false)
-    }
-  }, [])
+  const updateTheme = useCallback(
+    async (patch: Partial<ThemeSettings> & { xrAccessibleMode?: boolean }) => {
+      if (typeof patch.xrAccessibleMode === 'boolean') {
+        setXrAccessibleMode(patch.xrAccessibleMode)
+      }
+      const { xrAccessibleMode: _xr, ...themePatch } = patch
+      if (Object.keys(themePatch).length > 0) {
+        setSettings((prev) => ({ ...prev, ...themePatch }))
+      }
+      setSaving(true)
+      try {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        })
+      } catch {
+        // keep optimistic UI update
+      } finally {
+        setSaving(false)
+      }
+    },
+    []
+  )
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       ...settings,
       resolvedMode,
       systemMode,
+      xrAccessibleMode,
       saving,
       updateTheme,
     }),
-    [resolvedMode, saving, settings, systemMode, updateTheme]
+    [resolvedMode, saving, settings, systemMode, xrAccessibleMode, updateTheme]
   )
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

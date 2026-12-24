@@ -3,5 +3,6 @@
   "restMediaUrl": "/videos/hand_relax.mp4",
   "colorMode": "system",
   "theme": "indigo-academic",
-  "darkPlots": true
+  "darkPlots": true,
+  "actionSignalGuard": true
 }

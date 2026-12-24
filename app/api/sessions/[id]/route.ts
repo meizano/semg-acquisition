@@ -2,6 +2,7 @@ import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { clearControlledSession, getControlledSessionId, getParticipantLiveState, setControlledSession } from '@/app/lib/active-session'
+import { readAppSettings } from '@/app/lib/i18n-server'
 
 type AllowedStatus = 'pending' | 'running' | 'paused' | 'completed' | 'aborted'
 const ALLOWED_STATUSES: AllowedStatus[] = ['pending', 'running', 'paused', 'completed', 'aborted']
@@ -55,6 +56,7 @@ export async function GET(
       ...session,
       activeControlledSessionId: getControlledSessionId(),
       participantState: getParticipantLiveState(session.id),
+      actionSignalGuard: readAppSettings().actionSignalGuard,
     },
     {
       headers: { 'Cache-Control': 'no-store, max-age=0' },

@@ -29,10 +29,18 @@ import {
   Layers,
   Eye,
   Film,
+  ShieldAlert,
+  ShieldOff,
 } from 'lucide-react'
 import type { SessionStatus } from '@/app/lib/types'
 import type { ParticipantLiveState } from '@/app/lib/active-session'
-import LiveSignalPlot from '@/app/components/emg/LiveSignalPlot'
+import LiveSignalPlot, { type LiveTelemetry } from '@/app/components/emg/LiveSignalPlot'
+import {
+  evaluateLiveSignal,
+  createBaselineTracker,
+  type SignalAlertSnapshot,
+  type SignalAlertType,
+} from '@/app/lib/signal-quality'
 import SessionSignalModal from '@/app/components/admin/SessionSignalModal'
 import VideoMidThumbnail from '@/app/components/session/VideoMidThumbnail'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
@@ -67,6 +75,8 @@ interface AuditGestureRow {
   rating: 'EXCELLENT' | 'GOOD' | 'NEEDS_RETAKE' | 'MISSING'
   ratingLabel: string
   recommendation: string
+  signalWarning?: SignalAlertType
+  actionRestRatio?: number | null
 }
 
 interface AuditPayload {
@@ -88,6 +98,7 @@ interface SessionControllerProps {
   /** The session ID to control. */
   sessionId: string
   initialStatus?: SessionStatus
+  initialActionSignalGuard?: boolean
   gestureId: string
   /** Display-only metadata passed from the parent server component. */
   gestureName: string
@@ -133,6 +144,7 @@ const POLL_INTERVAL_MS = 1_500
 export default function SessionController({
   sessionId,
   initialStatus = 'pending',
+  initialActionSignalGuard = true,
   gestureId,
   gestureName,
   gestureLabel,
@@ -161,6 +173,44 @@ export default function SessionController({
   const [auditLoading, setAuditLoading] = useState(false)
   const [signalModal, setSignalModal]   = useState<{ sessionId: string; label: string } | null>(null)
   const [copied, setCopied]             = useState(false)
+  const [actionSignalGuard, setActionSignalGuard] = useState(initialActionSignalGuard)
+  const [localAlert, setLocalAlert] = useState<SignalAlertSnapshot | null>(null)
+  const localBaselineRef = useRef(createBaselineTracker())
+
+  const toggleActionSignalGuard = useCallback(async () => {
+    const next = !actionSignalGuard
+    setActionSignalGuard(next)
+    try {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionSignalGuard: next }),
+      })
+    } catch {
+      // keep optimistic local state
+    }
+  }, [actionSignalGuard])
+
+  const handleAdminTelemetry = useCallback((tel: LiveTelemetry) => {
+    const ev = evaluateLiveSignal({
+      telemetry: tel,
+      phase: null,
+      phaseElapsedMs: 0,
+      baseline: localBaselineRef.current,
+      flaggedReps: [],
+    })
+    setLocalAlert((prev) => {
+      if (
+        prev &&
+        prev.type === ev.type &&
+        prev.affectedPins.join(',') === ev.affectedPins.join(',') &&
+        prev.actionRms === ev.actionRms
+      ) {
+        return prev
+      }
+      return ev
+    })
+  }, [])
 
   const confirmTimerRef                 = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cancelDialogRef                 = useRef<HTMLDialogElement | null>(null)
@@ -181,10 +231,14 @@ export default function SessionController({
         status: SessionStatus
         _count?: { emgRecords: number; events: number }
         participantState?: ParticipantLiveState | null
+        actionSignalGuard?: boolean
       }
       setStatus(data.status)
       if (data._count) setCounts(data._count)
       setParticipantState(data.participantState ?? null)
+      if (typeof data.actionSignalGuard === 'boolean') {
+        setActionSignalGuard((prev) => (prev === data.actionSignalGuard ? prev : data.actionSignalGuard!))
+      }
       setPollOk(true)
     } catch {
       setPollOk(false)
@@ -377,6 +431,24 @@ export default function SessionController({
     (config.preparationDuration + config.actionDuration + config.restDuration) *
     config.repetitionCount
 
+  // Prefer live alert reported by the running Participant Screen; fall back to local Admin plot sensor check
+  const effectiveLiveAlert: SignalAlertSnapshot | null =
+    participantState?.signalAlert && (participantState.screenState === 'running' || participantState.signalAlert.type !== 'NONE')
+      ? participantState.signalAlert
+      : localAlert
+  const activeAlertType: SignalAlertType =
+    actionSignalGuard && !isTerminal && effectiveLiveAlert
+      ? effectiveLiveAlert.type
+      : 'NONE'
+  const activeAlertBadgeText: string | null =
+    activeAlertType === 'POSSIBLY_REST'
+      ? t('signalGuard.badgePossiblyRest')
+      : activeAlertType === 'SENSOR_CONTACT'
+      ? t('signalGuard.badgeContact')
+      : activeAlertType === 'NO_DATA'
+      ? t('signalGuard.badgeNoData')
+      : null
+
   // Map audit rows to either the current sequence items (if multi-gesture) or full 12-gesture audit
   const currentGestureAudit = auditData?.gestures.find(
     (g) => g.sessionId === sessionId || g.gestureId === gestureId || g.gestureName === gestureName
@@ -404,6 +476,8 @@ export default function SessionController({
           targetSamples: matched?.targetSamples ?? 0,
           completenessPct: pct,
           rating: matched?.rating ?? (liveStatus === 'pending' ? 'MISSING' : 'NEEDS_RETAKE'),
+          signalWarning: matched?.signalWarning ?? 'NONE',
+          actionRestRatio: matched?.actionRestRatio ?? null,
           isComplete,
           isCurrent: item.id === sessionId,
         }
@@ -420,6 +494,8 @@ export default function SessionController({
       targetSamples: g.targetSamples,
       completenessPct: g.completenessPct,
       rating: g.rating,
+      signalWarning: g.signalWarning ?? 'NONE',
+      actionRestRatio: g.actionRestRatio ?? null,
       isComplete: g.status === 'completed' && g.rating !== 'NEEDS_RETAKE',
       isCurrent: g.sessionId === sessionId || g.gestureId === gestureId,
     }))
@@ -638,22 +714,64 @@ export default function SessionController({
             </span>
           </div>
 
-          <span
-            className="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1.5"
-            style={
-              participantState
-                ? { background: 'rgba(16, 185, 129, 0.14)', color: '#10b981' }
-                : { background: 'rgba(245, 158, 11, 0.14)', color: '#f59e0b' }
-            }
-          >
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Action Signal Quality Warning Toggle (syncs live to Participant Screen) */}
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleActionSignalGuard}
+                aria-pressed={actionSignalGuard}
+                title={t('signalGuard.toggleTooltip')}
+                className="px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer border"
+                style={
+                  actionSignalGuard
+                    ? {
+                        background: 'rgba(245, 158, 11, 0.16)',
+                        color: '#f59e0b',
+                        borderColor: 'rgba(245, 158, 11, 0.45)',
+                      }
+                    : {
+                        background: 'var(--bg-card)',
+                        color: 'var(--text-muted)',
+                        borderColor: 'var(--border-default)',
+                      }
+                }
+              >
+                {actionSignalGuard ? (
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ShieldOff className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {t('signalGuard.label')}: {actionSignalGuard ? t('common.on') : t('common.off')}
+                </span>
+              </button>
+              <HelpTooltip
+                title={t('signalGuard.label')}
+                text={t('tooltip.actionSignalGuard')}
+                doc="manual"
+                section={7}
+                size={12}
+              />
+            </div>
+
             <span
-              className={`w-1.5 h-1.5 rounded-full ${participantState ? 'animate-ping' : ''}`}
-              style={{ background: participantState ? '#10b981' : '#f59e0b' }}
-            />
-            {participantState
-              ? t('controller.participantScreenOnline')
-              : t('controller.participantScreenOffline')}
-          </span>
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1.5"
+              style={
+                participantState
+                  ? { background: 'rgba(16, 185, 129, 0.14)', color: '#10b981' }
+                  : { background: 'rgba(245, 158, 11, 0.14)', color: '#f59e0b' }
+              }
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${participantState ? 'animate-ping' : ''}`}
+                style={{ background: participantState ? '#10b981' : '#f59e0b' }}
+              />
+              {participantState
+                ? t('controller.participantScreenOnline')
+                : t('controller.participantScreenOffline')}
+            </span>
+          </div>
         </div>
 
         {participantState ? (
@@ -771,11 +889,88 @@ export default function SessionController({
                 />
               </div>
             )}
+
+            {/* Flagged ACTION repetitions summary (even between reps) */}
+            {actionSignalGuard &&
+              effectiveLiveAlert &&
+              effectiveLiveAlert.flaggedReps.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    color: '#f59e0b',
+                  }}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {t('signalGuard.flaggedRepsLabel', {
+                      reps: effectiveLiveAlert.flaggedReps.map((r) => `#${r}`).join(', '),
+                    })}
+                  </span>
+                </div>
+              )}
           </div>
         ) : (
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {t('controller.participantScreenHintOffline')}
           </p>
+        )}
+
+        {/* Active Live Signal Quality Warning Banner (Admin Control Panel) */}
+        {actionSignalGuard && activeAlertType !== 'NONE' && effectiveLiveAlert && (
+          <div
+            role="alert"
+            className="rounded-xl px-4 py-3 flex items-start gap-3 text-xs animate-fade-in"
+            style={
+              activeAlertType === 'POSSIBLY_REST'
+                ? {
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1.5px solid rgba(245, 158, 11, 0.6)',
+                    color: '#f59e0b',
+                  }
+                : {
+                    background: 'rgba(239, 68, 68, 0.14)',
+                    border: '1.5px solid rgba(239, 68, 68, 0.6)',
+                    color: '#ef4444',
+                  }
+            }
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 animate-pulse" />
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-extrabold uppercase tracking-wider">
+                {activeAlertType === 'POSSIBLY_REST'
+                  ? t('signalGuard.possiblyRestTitle')
+                  : activeAlertType === 'SENSOR_CONTACT'
+                  ? t('signalGuard.contactFaultTitle', {
+                      pins: effectiveLiveAlert.affectedPins.join(', ') || 'A0–A5',
+                    })
+                  : participantState?.phase === 'ACTION'
+                  ? t('signalGuard.noDataActionTitle')
+                  : t('runner.hwWarningTitle')}
+              </p>
+              <p style={{ color: 'var(--text-secondary)' }}>
+                {activeAlertType === 'POSSIBLY_REST'
+                  ? t('signalGuard.possiblyRestDesc')
+                  : activeAlertType === 'SENSOR_CONTACT'
+                  ? t('signalGuard.contactFaultDesc')
+                  : t('signalGuard.noDataDesc')}
+              </p>
+              {effectiveLiveAlert.actionRms !== null && (
+                <p className="font-mono text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {effectiveLiveAlert.restBaselineRms !== null && effectiveLiveAlert.ratio !== null
+                    ? t('signalGuard.rmsComparison', {
+                        action: effectiveLiveAlert.actionRms.toFixed(1),
+                        rest: effectiveLiveAlert.restBaselineRms.toFixed(1),
+                        ratio: effectiveLiveAlert.ratio.toFixed(2),
+                      })
+                    : t('signalGuard.rmsOnly', {
+                        action: effectiveLiveAlert.actionRms.toFixed(1),
+                      })}
+                </p>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
@@ -864,6 +1059,9 @@ export default function SessionController({
               : t('controller.livePendingTitle')
           }
           collapsible
+          onTelemetry={handleAdminTelemetry}
+          alertLevel={activeAlertType}
+          alertBadgeText={activeAlertBadgeText}
         />
       )}
 
@@ -1255,7 +1453,32 @@ export default function SessionController({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {actionSignalGuard && row.signalWarning === 'POSSIBLY_REST' && (
+                              <span
+                                className="badge text-[10px] font-bold"
+                                style={{
+                                  background: 'rgba(245, 158, 11, 0.18)',
+                                  color: '#f59e0b',
+                                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                                }}
+                                title={t('signalGuard.possiblyRestDesc')}
+                              >
+                                <AlertTriangle className="w-3 h-3 mr-1" />
+                                {t('signalGuard.auditPossiblyRestShort', {
+                                  ratio: row.actionRestRatio !== null ? `${row.actionRestRatio.toFixed(2)}×` : '≈1×',
+                                })}
+                              </span>
+                            )}
+                            {actionSignalGuard && row.signalWarning === 'SENSOR_CONTACT' && (
+                              <span
+                                className="badge badge-danger text-[10px] font-bold"
+                                title={t('signalGuard.contactFaultDesc')}
+                              >
+                                <AlertTriangle className="w-3 h-3 mr-1" />
+                                {t('signalGuard.badgeContact')}
+                              </span>
+                            )}
                             {row.isComplete ? (
                               <span className="badge badge-success text-[11px] font-bold">
                                 <CheckCircle2 className="w-3 h-3 mr-1" />
@@ -1479,6 +1702,7 @@ export default function SessionController({
       <SessionSignalModal
         sessionId={signalModal?.sessionId ?? null}
         gestureLabel={signalModal?.label}
+        defaultShowActionWarnings={actionSignalGuard}
         onClose={() => setSignalModal(null)}
       />
     </div>

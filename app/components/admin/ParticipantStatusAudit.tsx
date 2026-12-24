@@ -6,6 +6,7 @@ import { formatGender, formatDominantHand } from '@/app/lib/export'
 import SessionSignalModal from '@/app/components/admin/SessionSignalModal'
 import BackupMergeModal from '@/app/components/admin/BackupMergeModal'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
+import AccessibleDialog from '@/app/components/a11y/AccessibleDialog'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 import { 
   Activity, 
@@ -30,7 +31,10 @@ import {
   Download,
   Loader2,
   Radio,
+  ShieldAlert,
+  ShieldOff,
 } from 'lucide-react'
+import type { SignalAlertType } from '@/app/lib/signal-quality'
 
 interface ParticipantOption {
   id: string
@@ -59,6 +63,11 @@ interface GestureAuditItem {
   rating: 'EXCELLENT' | 'GOOD' | 'NEEDS_RETAKE' | 'MISSING'
   ratingLabel: string
   recommendation: string
+  actionAvgRms?: number | null
+  restAvgRms?: number | null
+  actionRestRatio?: number | null
+  clippedActionPct?: number
+  signalWarning?: SignalAlertType
 }
 
 interface AuditData {
@@ -94,11 +103,28 @@ interface AuditData {
 export default function ParticipantStatusAudit({
   participants,
   initialParticipantId,
+  initialActionSignalGuard = true,
 }: {
   participants: ParticipantOption[]
   initialParticipantId?: string
+  initialActionSignalGuard?: boolean
 }) {
   const { t, locale, getGestureLabel } = useI18n()
+  const [actionSignalGuard, setActionSignalGuard] = useState(initialActionSignalGuard)
+
+  const toggleActionSignalGuard = async () => {
+    const next = !actionSignalGuard
+    setActionSignalGuard(next)
+    try {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionSignalGuard: next }),
+      })
+    } catch {
+      // keep optimistic local state
+    }
+  }
   const [selectedId, setSelectedId] = useState<string>(
     initialParticipantId || (participants.length > 0 ? participants[0].id : '')
   )
@@ -425,54 +451,48 @@ export default function ParticipantStatusAudit({
               })()}
             </div>
 
-            {/* Card 3: Status Pola Sinyal (Clickable & Expandable) */}
-            <div 
-              role="button"
-              tabIndex={0}
-              onClick={() => setIsDiagnosisExpanded((prev) => !prev)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setIsDiagnosisExpanded((prev) => !prev)
-                }
-              }}
-              className={`glass-card p-5 border flex flex-col justify-between cursor-pointer transition-all duration-300 relative group select-none ${
+            {/* Card 3: Status Pola Sinyal (Accessible disclosure + modal trigger — no nested interactive elements) */}
+            <div
+              className={`glass-card p-5 border flex flex-col justify-between transition-all duration-300 relative ${
                 auditData.summary.lossPattern.type === 'DISTRIBUTED_NORMAL'
-                  ? 'border-emerald-500/40 bg-emerald-500/5 hover:border-emerald-400/80 hover:bg-emerald-500/10'
+                  ? 'border-emerald-500/40 bg-emerald-500/5'
                   : auditData.summary.lossPattern.type === 'CONCENTRATED_LOSS'
-                  ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-400/80 hover:bg-amber-500/10'
-                  : 'border-rose-500/40 bg-rose-500/5 hover:border-rose-400/80 hover:bg-rose-500/10'
-              } ${isDiagnosisExpanded ? 'ring-2 ring-teal-400/50 shadow-xl' : 'hover:shadow-md'}`}
-              title="Klik card untuk melihat seluruh tulisan diagnosa"
+                  ? 'border-amber-500/40 bg-amber-500/5'
+                  : 'border-rose-500/40 bg-rose-500/5'
+              } ${isDiagnosisExpanded ? 'ring-2 ring-teal-400/50 shadow-xl' : ''}`}
             >
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     {auditData.summary.lossPattern.type === 'DISTRIBUTED_NORMAL' ? (
-                      <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <ShieldCheck aria-hidden="true" className="w-4 h-4 text-emerald-400 shrink-0" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-400 shrink-0" />
                     )}
-                    <p className="text-xs uppercase tracking-wider font-extrabold text-white">
+                    <h3 className="text-xs uppercase tracking-wider font-extrabold text-white">
                       {t('audit.diagnosisCard')}
-                    </p>
+                    </h3>
                   </div>
 
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setShowDiagnosisModal(true)
-                      }}
-                      className="p-1 rounded-md text-white/50 hover:text-white hover:bg-white/10 transition-all"
-                      title="Buka dialog diagnosa terfokus"
+                      onClick={() => setShowDiagnosisModal(true)}
+                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+                      aria-label={t('a11y.openDiagnosisDialog')}
+                      title={t('a11y.openDiagnosisDialog')}
                     >
-                      <Maximize2 size={13} />
+                      <Maximize2 aria-hidden="true" size={14} />
                     </button>
-                    <span className="text-white/60 group-hover:text-white transition-colors">
-                      {isDiagnosisExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsDiagnosisExpanded((prev) => !prev)}
+                      aria-expanded={isDiagnosisExpanded}
+                      aria-label={isDiagnosisExpanded ? t('common.collapse') : t('common.expand')}
+                      className="p-1.5 rounded-md text-white/60 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+                    >
+                      {isDiagnosisExpanded ? <ChevronUp aria-hidden="true" size={16} /> : <ChevronDown aria-hidden="true" size={16} />}
+                    </button>
                   </div>
                 </div>
 
@@ -527,35 +547,58 @@ export default function ParticipantStatusAudit({
 
           {/* Table of 12 Gestures */}
           <div className="glass-card overflow-hidden border border-white/10">
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
+            <div className="p-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-extrabold text-base text-white">{t('audit.tableTitle')}</h3>
                 <p className="text-xs text-white/60">{t('audit.tableSubtitle')}</p>
               </div>
-              <span className="text-xs text-teal-300 font-bold bg-teal-500/10 px-3 py-1 rounded-full border border-teal-500/20 inline-flex items-center gap-1.5">
-                <span>Ambang batas aktif: &gt; 10 ADC (Filter Butterworth + Kalman)</span>
-                <HelpTooltip
-                  title={t('audit.tableTitle')}
-                  text={t('tooltip.activeThreshold')}
-                  doc="manual"
-                  section={8}
-                  size={13}
-                />
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleActionSignalGuard}
+                  aria-pressed={actionSignalGuard}
+                  title={t('signalGuard.toggleTooltip')}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    actionSignalGuard
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30'
+                      : 'bg-white/5 border-white/15 text-white/55 hover:text-white'
+                  }`}
+                >
+                  {actionSignalGuard ? (
+                    <ShieldAlert size={13} className="text-amber-300" />
+                  ) : (
+                    <ShieldOff size={13} />
+                  )}
+                  <span>
+                    {t('signalGuard.label')}: {actionSignalGuard ? t('common.on') : t('common.off')}
+                  </span>
+                </button>
+                <span className="text-xs text-teal-300 font-bold bg-teal-500/10 px-3 py-1 rounded-full border border-teal-500/20 inline-flex items-center gap-1.5">
+                  <span>Ambang batas aktif: &gt; 10 ADC (Filter Butterworth + Kalman)</span>
+                  <HelpTooltip
+                    title={t('audit.tableTitle')}
+                    text={t('tooltip.activeThreshold')}
+                    doc="manual"
+                    section={8}
+                    size={13}
+                  />
+                </span>
+              </div>
             </div>
 
             <div className="table-container">
               <table>
+                <caption className="visually-hidden">{t('audit.tableTitle')}</caption>
                 <thead>
                   <tr>
-                    <th>{t('audit.colOrder')}</th>
-                    <th>{t('audit.colGesture')}</th>
-                    <th>{t('audit.colStatus')}</th>
-                    <th>{t('audit.colDuration')}</th>
-                    <th>{t('audit.colSamples')}</th>
-                    <th>{t('audit.colCompleteness')}</th>
-                    <th>{t('audit.colDiagnosis')}</th>
-                    <th className="text-right">{t('audit.colAction')}</th>
+                    <th scope="col">{t('audit.colOrder')}</th>
+                    <th scope="col">{t('audit.colGesture')}</th>
+                    <th scope="col">{t('audit.colStatus')}</th>
+                    <th scope="col">{t('audit.colDuration')}</th>
+                    <th scope="col">{t('audit.colSamples')}</th>
+                    <th scope="col">{t('audit.colCompleteness')}</th>
+                    <th scope="col">{t('audit.colDiagnosis')}</th>
+                    <th scope="col" className="text-right">{t('audit.colAction')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -564,9 +607,22 @@ export default function ParticipantStatusAudit({
                     const isGood = g.rating === 'GOOD'
                     const isRetake = g.rating === 'NEEDS_RETAKE'
                     const isMissing = g.rating === 'MISSING'
+                    const sigWarn =
+                      actionSignalGuard && g.sessionId && g.signalWarning && g.signalWarning !== 'NONE'
+                        ? g.signalWarning
+                        : null
 
                     return (
-                      <tr key={g.gestureId}>
+                      <tr
+                        key={g.gestureId}
+                        className={
+                          sigWarn === 'POSSIBLY_REST'
+                            ? 'bg-amber-500/5'
+                            : sigWarn === 'SENSOR_CONTACT' || sigWarn === 'NO_DATA'
+                            ? 'bg-rose-500/5'
+                            : undefined
+                        }
+                      >
                         <td>
                           <span className="w-6 h-6 rounded-md bg-white/10 font-mono font-black text-xs text-teal-300 flex items-center justify-center border border-white/15">
                             #{g.orderIndex}
@@ -641,13 +697,59 @@ export default function ParticipantStatusAudit({
                           </div>
                         </td>
                         <td>
-                          <span className={`text-xs font-extrabold px-2 py-0.5 rounded ${
-                            isExcellent ? 'bg-emerald-500/20 text-emerald-300' :
-                            isGood ? 'bg-amber-500/20 text-amber-300' :
-                            'bg-rose-500/20 text-rose-300'
-                          }`}>
-                            {g.ratingLabel}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`text-xs font-extrabold px-2 py-0.5 rounded ${
+                              isExcellent ? 'bg-emerald-500/20 text-emerald-300' :
+                              isGood ? 'bg-amber-500/20 text-amber-300' :
+                              'bg-rose-500/20 text-rose-300'
+                            }`}>
+                              {g.ratingLabel}
+                            </span>
+                            {sigWarn === 'POSSIBLY_REST' && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45"
+                                title={
+                                  g.actionAvgRms !== null && g.actionAvgRms !== undefined && g.restAvgRms !== null && g.restAvgRms !== undefined
+                                    ? t('signalGuard.rmsComparison', {
+                                        action: g.actionAvgRms.toFixed(1),
+                                        rest: g.restAvgRms.toFixed(1),
+                                        ratio: g.actionRestRatio !== null && g.actionRestRatio !== undefined ? g.actionRestRatio.toFixed(2) : '-',
+                                      })
+                                    : t('signalGuard.possiblyRestDesc')
+                                }
+                              >
+                                <AlertTriangle size={10} className="shrink-0" />
+                                <span>
+                                  {t('signalGuard.auditPossiblyRestShort', {
+                                    ratio:
+                                      g.actionRestRatio !== null && g.actionRestRatio !== undefined
+                                        ? `${g.actionRestRatio.toFixed(2)}×`
+                                        : '≈1×',
+                                  })}
+                                </span>
+                              </span>
+                            )}
+                            {sigWarn === 'SENSOR_CONTACT' && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-400/45"
+                                title={t('signalGuard.contactFaultDesc')}
+                              >
+                                <AlertTriangle size={10} className="shrink-0" />
+                                <span>
+                                  {t('signalGuard.badgeContact')}
+                                  {g.clippedActionPct ? ` (${g.clippedActionPct}% clip)` : ''}
+                                </span>
+                              </span>
+                            )}
+                            {sigWarn === 'NO_DATA' && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-400/45"
+                              >
+                                <AlertTriangle size={10} className="shrink-0" />
+                                <span>{t('signalGuard.badgeNoData')}</span>
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td>
                           <div className="flex items-center justify-end gap-1.5">
@@ -668,18 +770,22 @@ export default function ParticipantStatusAudit({
                                   <span>{t('audit.viewSignal')}</span>
                                 </button>
                                 <button
+                                  type="button"
                                   className="btn btn-ghost text-xs py-1 px-2 text-white/70 hover:text-white"
                                   onClick={() => downloadExport(g.sessionId!, 'csv')}
+                                  aria-label={`Export CSV — ${getGestureLabel(g.gestureName, g.gestureLabel)}`}
                                   title="Export CSV"
                                 >
-                                  <FileSpreadsheet size={14} />
+                                  <FileSpreadsheet aria-hidden="true" size={14} />
                                 </button>
                                 <button
+                                  type="button"
                                   className="btn btn-ghost text-xs py-1 px-2 text-white/70 hover:text-white"
                                   onClick={() => downloadExport(g.sessionId!, 'json')}
+                                  aria-label={`Export JSON — ${getGestureLabel(g.gestureName, g.gestureLabel)}`}
                                   title="Export JSON"
                                 >
-                                  <FileCode size={14} />
+                                  <FileCode aria-hidden="true" size={14} />
                                 </button>
                               </>
                             )}
@@ -710,16 +816,15 @@ export default function ParticipantStatusAudit({
         </>
       )}
 
-      {/* Modal Dialog Diagnosa Lengkap */}
-      {showDiagnosisModal && auditData && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
-          onClick={() => setShowDiagnosisModal(false)}
-        >
-          <div 
-            className="glass-card max-w-lg w-full p-6 space-y-4 border border-white/20 shadow-2xl relative"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {/* Modal Dialog Diagnosa Lengkap (Native <dialog>) */}
+      <AccessibleDialog
+        open={Boolean(showDiagnosisModal && auditData)}
+        onClose={() => setShowDiagnosisModal(false)}
+        labelledBy="audit-diagnosis-dialog-title"
+        maxWidthClass="max-w-lg"
+      >
+        {auditData && (
+          <div className="glass-card w-full p-6 space-y-4 border border-white/20 shadow-2xl relative" style={{ background: 'var(--bg-surface)' }}>
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
               <div className="flex items-center gap-3">
                 <div className={`p-2.5 rounded-xl ${
@@ -728,27 +833,27 @@ export default function ParticipantStatusAudit({
                     : 'bg-amber-500/20 text-amber-400'
                 }`}>
                   {auditData.summary.lossPattern.type === 'DISTRIBUTED_NORMAL' ? (
-                    <ShieldCheck size={26} />
+                    <ShieldCheck aria-hidden="true" size={26} />
                   ) : (
-                    <AlertCircle size={26} />
+                    <AlertCircle aria-hidden="true" size={26} />
                   )}
                 </div>
                 <div>
-                  <h3 className="text-lg font-black text-white">
-                    Diagnosa Pola Data sEMG
-                  </h3>
+                  <h2 id="audit-diagnosis-dialog-title" className="text-lg font-black text-white">
+                    {t('audit.diagnosisCard')}
+                  </h2>
                   <p className="text-xs text-teal-300 font-semibold">
-                    Partisipan: {auditData.participant.participantName}
+                    {auditData.participant.participantName}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowDiagnosisModal(false)}
-                className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-all"
-                title="Tutup"
+                className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+                aria-label={t('signalModal.close')}
               >
-                <X size={18} />
+                <X aria-hidden="true" size={18} />
               </button>
             </div>
 
@@ -760,9 +865,9 @@ export default function ParticipantStatusAudit({
               }`}>
                 {auditData.summary.lossPattern.type}
               </span>
-              <h4 className="text-sm font-extrabold text-white">
+              <h3 className="text-sm font-extrabold text-white">
                 {auditData.summary.lossPattern.title}
-              </h4>
+              </h3>
               <p className="text-xs leading-relaxed text-white/90">
                 {auditData.summary.lossPattern.description}
               </p>
@@ -775,7 +880,7 @@ export default function ParticipantStatusAudit({
                 </span>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-thin">
                   {auditData.summary.lossPattern.problematicGestures.map((pg) => (
-                    <div 
+                    <div
                       key={pg.orderIndex}
                       className="p-2.5 rounded-lg bg-black/40 border border-white/10 flex items-center justify-between text-xs"
                     >
@@ -783,7 +888,7 @@ export default function ParticipantStatusAudit({
                         #{pg.orderIndex} {pg.gestureName}
                       </span>
                       <span className="font-mono text-amber-300 font-bold">
-                        Keaktifan: {pg.completenessPct}%
+                        {pg.completenessPct}%
                       </span>
                     </div>
                   ))}
@@ -797,16 +902,17 @@ export default function ParticipantStatusAudit({
                 onClick={() => setShowDiagnosisModal(false)}
                 className="btn btn-secondary text-xs px-5 py-2 font-bold"
               >
-                Tutup
+                {t('signalModal.close')}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AccessibleDialog>
       {/* Full-session signal viewer modal (native <dialog>) */}
       <SessionSignalModal
         sessionId={signalModalSession?.sessionId ?? null}
         gestureLabel={signalModalSession?.gestureLabel}
+        defaultShowActionWarnings={actionSignalGuard}
         onClose={() => setSignalModalSession(null)}
       />
 

@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Activity, Pause, Play, Radio, WifiOff, ChevronDown, ChevronUp } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Activity, AlertTriangle, Pause, Play, Radio, WifiOff, ChevronDown, ChevronUp } from 'lucide-react'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
+import type { SignalAlertType } from '@/app/lib/signal-quality'
 
 export const EMG_CHANNEL_COLORS = [
   '#38bdf8', // CH1 (A0) sky
@@ -79,6 +80,8 @@ interface LiveSignalPlotProps {
   collapsible?: boolean
   defaultCollapsed?: boolean
   onTelemetry?: (t: LiveTelemetry) => void
+  alertLevel?: SignalAlertType
+  alertBadgeText?: string | null
   className?: string
 }
 
@@ -95,6 +98,8 @@ export default function LiveSignalPlot({
   collapsible = false,
   defaultCollapsed = false,
   onTelemetry,
+  alertLevel = 'NONE',
+  alertBadgeText = null,
   className = '',
 }: LiveSignalPlotProps) {
   const { t } = useI18n()
@@ -105,6 +110,7 @@ export default function LiveSignalPlot({
   const [selectedChannels, setSelectedChannels] = useState<boolean[]>([true, true, true, true, true, true])
   const [paused, setPaused] = useState(false)
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
+  const chartDescId = useId()
   const [telemetry, setTelemetry] = useState<LiveTelemetry>({
     ok: false,
     bridgeOnline: false,
@@ -469,11 +475,17 @@ export default function LiveSignalPlot({
   }
 
   const activeCount = telemetry.channelStats.filter((c) => c.active).length
+  const hasCriticalAlert = alertLevel === 'NO_DATA' || alertLevel === 'SENSOR_CONTACT'
+  const hasRestAlert = alertLevel === 'POSSIBLY_REST'
 
   return (
     <div
-      className={`emg-plot-surface rounded-2xl border overflow-hidden ${
-        telemetry.isStreaming
+      className={`emg-plot-surface rounded-2xl border overflow-hidden transition-colors duration-200 ${
+        hasCriticalAlert
+          ? 'border-rose-500 ring-2 ring-rose-500/45 bg-slate-950/85'
+          : hasRestAlert
+          ? 'border-amber-400 ring-2 ring-amber-400/45 bg-slate-950/85'
+          : telemetry.isStreaming
           ? 'border-emerald-500/30 bg-slate-950/75'
           : 'border-rose-500/40 bg-slate-950/80'
       } ${className}`}
@@ -504,6 +516,18 @@ export default function LiveSignalPlot({
               ? t('live.noSignal')
               : t('live.bridgeOffline')}
           </span>
+          {(hasCriticalAlert || hasRestAlert) && alertBadgeText && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black border flex items-center gap-1 animate-pulse ${
+                hasCriticalAlert
+                  ? 'bg-rose-500/25 text-rose-200 border-rose-400/60'
+                  : 'bg-amber-500/25 text-amber-200 border-amber-400/60'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>{alertBadgeText}</span>
+            </span>
+          )}
         </div>
 
         {/* Controls */}
@@ -625,15 +649,27 @@ export default function LiveSignalPlot({
         </div>
       )}
 
-      {/* Canvas area */}
+      {/* Canvas area + accessible text alternative for screen readers & XR */}
       {!collapsed && (
         <div className="p-2">
           <canvas
             ref={canvasRef}
-            aria-label="Grafik sinyal sEMG 6 channel real-time"
+            role="img"
+            aria-label={t('a11y.liveChartLabel', {
+              status: telemetry.isStreaming ? `${telemetry.sampleRateHz ?? 1000} Hz` : t('live.noSignal'),
+              active: String(activeCount),
+            })}
+            aria-describedby={chartDescId}
             className="w-full block rounded-lg"
             style={{ height: mode === 'full' ? 420 : mode === 'sidebar' ? 270 : 176 }}
           />
+          <p id={chartDescId} className="visually-hidden">
+            {telemetry.channelStats.length === 6
+              ? telemetry.channelStats
+                  .map((st) => `CH${st.ch} ${st.pin}: RMS ${st.rms.toFixed(1)}, ${st.clipped ? 'clipped' : st.active ? 'active' : 'flat'}`)
+                  .join('; ')
+              : t('live.noDataHint')}
+          </p>
         </div>
       )}
 

@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { ensureAdmin } from '@/app/lib/auth'
+
+export const metadata: Metadata = {
+  title: 'Documentation & Manual | EMG Acquisition Guide',
+}
 import DocsViewer from '@/app/components/admin/DocsViewer'
 
 export const dynamic = 'force-dynamic'

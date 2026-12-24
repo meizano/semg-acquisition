@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Protocol & Appearance Settings | EMG Acquisition Guide',
+}
 import ConfigManager from '@/app/components/admin/ConfigManager'
 
 export default async function ConfigPage() {

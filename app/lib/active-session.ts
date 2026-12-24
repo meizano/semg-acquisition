@@ -1,3 +1,5 @@
+import type { SignalAlertSnapshot } from './signal-quality'
+
 // Tracks the session currently open in the Researcher Control Panel (for /session auto-connect)
 // AND live participant screen telemetry (for Researcher Control Panel real-time monitoring).
 
@@ -17,6 +19,7 @@ export interface ParticipantLiveState {
   countdownValue: number | null
   countdownKind: 'start' | 'action' | null
   videoPlaying: boolean
+  signalAlert?: SignalAlertSnapshot | null
   updatedAt: number
 }
 

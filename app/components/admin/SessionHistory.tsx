@@ -1,5 +1,5 @@
 'use client'
-import { useState, useMemo, FormEvent } from 'react'
+import { useId, useState, useMemo, FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -18,6 +18,7 @@ import {
   Search,
 } from 'lucide-react'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
+import AccessibleDialog from '@/app/components/a11y/AccessibleDialog'
 
 interface SessionRow {
   id: string
@@ -55,6 +56,7 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [editingSession, setEditingSession] = useState<SessionRow | null>(null)
   const [editLoading, setEditLoading] = useState(false)
+  const editDialogTitleId = useId()
 
   // Grouping & search state
   const [groupByParticipant, setGroupByParticipant] = useState(false)
@@ -169,16 +171,17 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
     return (
       <div className="table-container">
         <table>
+          <caption className="visually-hidden">{t('history.title')}</caption>
           <thead>
             <tr>
-              <th>{t('history.colGesture')}</th>
-              {!hideParticipantCol && <th>{t('history.colParticipant')}</th>}
-              <th>{t('history.colConfig')}</th>
-              <th>{t('history.colStatus')}</th>
-              <th>{t('history.colData')}</th>
-              <th>{t('history.colDuration')}</th>
-              <th>{t('history.colTime')}</th>
-              <th className="text-right">{t('history.colActions')}</th>
+              <th scope="col">{t('history.colGesture')}</th>
+              {!hideParticipantCol && <th scope="col">{t('history.colParticipant')}</th>}
+              <th scope="col">{t('history.colConfig')}</th>
+              <th scope="col">{t('history.colStatus')}</th>
+              <th scope="col">{t('history.colData')}</th>
+              <th scope="col">{t('history.colDuration')}</th>
+              <th scope="col">{t('history.colTime')}</th>
+              <th scope="col" className="text-right">{t('history.colActions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -291,15 +294,19 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
                       {(s.eventCount > 0 || s.emgCount > 0) && (
                         <>
                           <button
+                            type="button"
                             className="btn btn-ghost text-xs py-1 px-2 text-teal-300 border border-teal-500/30 hover:bg-teal-500/10"
                             onClick={() => downloadExport(s.id, 'csv')}
+                            aria-label={`CSV — ${getGestureLabel(s.gestureName, s.gestureLabel)} (${s.participantId || s.id})`}
                             title="Export CSV"
                           >
                             CSV
                           </button>
                           <button
+                            type="button"
                             className="btn btn-ghost text-xs py-1 px-2 text-teal-300 border border-teal-500/30 hover:bg-teal-500/10"
                             onClick={() => downloadExport(s.id, 'json')}
+                            aria-label={`JSON — ${getGestureLabel(s.gestureName, s.gestureLabel)} (${s.participantId || s.id})`}
                             title="Export JSON"
                           >
                             JSON
@@ -307,22 +314,26 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
                         </>
                       )}
                       <button
+                        type="button"
                         className="btn btn-ghost text-teal-500 hover:text-teal-400 hover:bg-teal-500/10 p-1.5 ml-2"
                         onClick={() => setEditingSession(s)}
+                        aria-label={`${t('history.editBiodata')} — ${getGestureLabel(s.gestureName, s.gestureLabel)}`}
                         title={t('history.editBiodata')}
                       >
-                        <Pencil size={16} />
+                        <Pencil aria-hidden="true" size={16} />
                       </button>
                       <button
+                        type="button"
                         className="btn btn-ghost text-red-500 hover:text-red-400 hover:bg-red-500/10 p-1.5"
                         onClick={() => handleDelete(s.id)}
                         disabled={deletingId === s.id}
+                        aria-label={`${t('common.delete')} — ${getGestureLabel(s.gestureName, s.gestureLabel)}`}
                         title={t('common.delete')}
                       >
                         {deletingId === s.id ? (
-                          <Loader2 size={16} className="animate-spin" />
+                          <Loader2 aria-hidden="true" size={16} className="animate-spin" />
                         ) : (
-                          <Trash2 size={16} />
+                          <Trash2 aria-hidden="true" size={16} />
                         )}
                       </button>
                     </div>
@@ -535,50 +546,57 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
         </div>
       )}
 
-      {/* Edit Modal */}
-      {editingSession && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fade-in p-4">
-          <div className="glass-card w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+      {/* Edit Modal (Native <dialog>) */}
+      <AccessibleDialog
+        open={Boolean(editingSession)}
+        onClose={() => setEditingSession(null)}
+        labelledBy={editDialogTitleId}
+        maxWidthClass="max-w-lg"
+      >
+        {editingSession && (
+          <div className="glass-card w-full overflow-hidden flex flex-col" style={{ background: 'var(--bg-surface)' }}>
             <div
               className="flex justify-between items-center p-4"
               style={{ borderBottom: '1px solid var(--border-default)' }}
             >
-              <h3 className="font-bold text-lg" style={{ color: 'var(--text-primary)' }}>
+              <h2 id={editDialogTitleId} className="font-bold text-lg" style={{ color: 'var(--text-primary)' }}>
                 {t('history.editBiodata')}
-              </h3>
+              </h2>
               <button
-                className="text-gray-400 hover:text-white transition-colors"
+                type="button"
+                aria-label={t('signalModal.close')}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-white transition-colors cursor-pointer"
                 onClick={() => setEditingSession(null)}
               >
-                <X size={20} />
+                <X aria-hidden="true" size={20} />
               </button>
             </div>
 
             <form onSubmit={handleEditSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="label">{t('participant.id')}</label>
-                  <input name="participantId" className="input" defaultValue={editingSession.participantId || ''} />
+                  <label htmlFor="edit-participant-id" className="label">{t('participant.id')}</label>
+                  <input id="edit-participant-id" name="participantId" className="input" defaultValue={editingSession.participantId || ''} />
                 </div>
                 <div>
-                  <label className="label">{t('participant.name')}</label>
-                  <input name="participantName" className="input" defaultValue={editingSession.participantName || ''} />
+                  <label htmlFor="edit-participant-name" className="label">{t('participant.name')}</label>
+                  <input id="edit-participant-name" name="participantName" className="input" defaultValue={editingSession.participantName || ''} />
                 </div>
                 <div>
-                  <label className="label">{t('participant.age')}</label>
-                  <input type="number" name="age" className="input" defaultValue={editingSession.age || ''} />
+                  <label htmlFor="edit-participant-age" className="label">{t('participant.age')}</label>
+                  <input id="edit-participant-age" type="number" name="age" className="input" defaultValue={editingSession.age || ''} />
                 </div>
                 <div>
-                  <label className="label">{t('participant.gender')}</label>
-                  <select name="gender" className="input" defaultValue={editingSession.gender || ''}>
+                  <label htmlFor="edit-participant-gender" className="label">{t('participant.gender')}</label>
+                  <select id="edit-participant-gender" name="gender" className="input" defaultValue={editingSession.gender || ''}>
                     <option value="">{t('participant.genderPlaceholder')}</option>
                     <option value="Male">{t('participant.male')}</option>
                     <option value="Female">{t('participant.female')}</option>
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="label">{t('participant.hand')}</label>
-                  <select name="dominantHand" className="input" defaultValue={editingSession.dominantHand || ''}>
+                  <label htmlFor="edit-participant-hand" className="label">{t('participant.hand')}</label>
+                  <select id="edit-participant-hand" name="dominantHand" className="input" defaultValue={editingSession.dominantHand || ''}>
                     <option value="">{t('participant.handPlaceholder')}</option>
                     <option value="Right">{t('participant.right')}</option>
                     <option value="Left">{t('participant.left')}</option>
@@ -586,8 +604,8 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="label">{t('participant.condition')}</label>
-                  <input name="condition" className="input" defaultValue={editingSession.condition || ''} />
+                  <label htmlFor="edit-participant-condition" className="label">{t('participant.condition')}</label>
+                  <input id="edit-participant-condition" name="condition" className="input" defaultValue={editingSession.condition || ''} />
                 </div>
               </div>
 
@@ -599,13 +617,13 @@ export default function SessionHistory({ sessions }: { sessions: SessionRow[] })
                   {t('common.cancel')}
                 </button>
                 <button type="submit" className="btn btn-primary min-w-[100px]" disabled={editLoading}>
-                  {editLoading ? <Loader2 size={16} className="animate-spin mx-auto" /> : t('common.save')}
+                  {editLoading ? <Loader2 aria-hidden="true" size={16} className="animate-spin mx-auto" /> : t('common.save')}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </AccessibleDialog>
     </div>
   )
 }

@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { createConfig, updateConfig, setActiveConfig } from '@/app/lib/actions'
 import { Hourglass, Dumbbell, Coffee, RotateCw, ChevronDown, ChevronUp } from 'lucide-react'
 import ThemeSettingsCard from '@/app/components/admin/ThemeSettingsCard'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
+import AccessibleDialog from '@/app/components/a11y/AccessibleDialog'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 
 interface Config {
@@ -25,6 +26,7 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<Config | null>(null)
   const [activeCollapsed, setActiveCollapsed] = useState(false)
+  const dialogTitleId = useId()
 
   async function refreshConfigs() {
     const res = await fetch('/api/config')
@@ -140,87 +142,94 @@ export default function ConfigManager({ configs: initialConfigs }: { configs: Co
         </div>
       )}
 
-      {/* Form Modal */}
-      {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)' }}>
-          <div className="glass-card p-6 w-full max-w-md animate-slide-up" style={{ background: 'var(--bg-surface)' }}>
-            <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-              {editing ? t('config.modalEdit') : t('config.modalCreate')}
-            </h2>
-            <form action={handleSubmit} className="space-y-4">
+      {/* Form Modal (Native <dialog>) */}
+      <AccessibleDialog
+        open={showForm}
+        onClose={() => { setShowForm(false); setEditing(null) }}
+        labelledBy={dialogTitleId}
+        maxWidthClass="max-w-md"
+      >
+        <div className="glass-card p-6 w-full animate-slide-up" style={{ background: 'var(--bg-surface)' }}>
+          <h2 id={dialogTitleId} className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
+            {editing ? t('config.modalEdit') : t('config.modalCreate')}
+          </h2>
+          <form action={handleSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="cfg-name" className="label">{t('config.nameLabel')}</label>
+              <input id="cfg-name" name="name" className="input" required defaultValue={editing?.name || ''} placeholder="e.g. Quick Test" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="label">{t('config.nameLabel')}</label>
-                <input name="name" className="input" required defaultValue={editing?.name || ''} placeholder="e.g. Quick Test" />
+                <label htmlFor="cfg-prep" className="label flex items-center gap-2"><Hourglass aria-hidden="true" className="w-4 h-4 text-cyan-400" /> {t('config.prepSec')}</label>
+                <input id="cfg-prep" name="preparationDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.preparationDuration ?? 3} />
               </div>
+              <div>
+                <label htmlFor="cfg-action" className="label flex items-center gap-2"><Dumbbell aria-hidden="true" className="w-4 h-4 text-emerald-400" /> {t('config.actionSec')}</label>
+                <input id="cfg-action" name="actionDuration" type="number" min="1" max="60" className="input" required defaultValue={editing?.actionDuration ?? 5} />
+              </div>
+            </div>
 
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="cfg-rest" className="label flex items-center gap-2"><Coffee aria-hidden="true" className="w-4 h-4 text-amber-400" /> {t('config.restSec')}</label>
+                <input id="cfg-rest" name="restDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.restDuration ?? 3} />
+              </div>
+              <div>
+                <label htmlFor="cfg-reps" className="label flex items-center gap-2"><RotateCw aria-hidden="true" className="w-4 h-4 text-teal-400" /> {t('phase.repetitions')}</label>
+                <input id="cfg-reps" name="repetitionCount" type="number" min="1" max="100" className="input" required defaultValue={editing?.repetitionCount ?? 10} />
+              </div>
+            </div>
+
+            {/* Schedule Protocol Inputs */}
+            <div className="pt-2 border-t border-white/10 space-y-3">
+              <p className="text-xs font-bold text-teal-300 uppercase tracking-wider">{t('config.scheduleSection')}</p>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="label flex items-center gap-2"><Hourglass className="w-4 h-4 text-cyan-400" /> {t('config.prepSec')}</label>
-                  <input name="preparationDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.preparationDuration ?? 3} />
+                  <label htmlFor="cfg-cutoff" className="label">{t('config.cutoffInput')}</label>
+                  <input
+                    id="cfg-cutoff"
+                    name="morningCutoffHour"
+                    type="number"
+                    min="1"
+                    max="23"
+                    className="input"
+                    required
+                    aria-describedby="cfg-cutoff-hint"
+                    defaultValue={editing?.morningCutoffHour ?? 12}
+                  />
+                  <span id="cfg-cutoff-hint" className="text-[10px] text-white/50 block mt-0.5">{t('config.cutoffHint')}</span>
                 </div>
                 <div>
-                  <label className="label flex items-center gap-2"><Dumbbell className="w-4 h-4 text-emerald-400" /> {t('config.actionSec')}</label>
-                  <input name="actionDuration" type="number" min="1" max="60" className="input" required defaultValue={editing?.actionDuration ?? 5} />
+                  <label htmlFor="cfg-minrest" className="label">{t('config.restInput')}</label>
+                  <input
+                    id="cfg-minrest"
+                    name="minRestIntervalHours"
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    max="24"
+                    className="input"
+                    required
+                    aria-describedby="cfg-minrest-hint"
+                    defaultValue={editing?.minRestIntervalHours ?? 4.0}
+                  />
+                  <span id="cfg-minrest-hint" className="text-[10px] text-white/50 block mt-0.5">{t('config.restHint')}</span>
                 </div>
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="label flex items-center gap-2"><Coffee className="w-4 h-4 text-amber-400" /> {t('config.restSec')}</label>
-                  <input name="restDuration" type="number" min="1" max="30" className="input" required defaultValue={editing?.restDuration ?? 3} />
-                </div>
-                <div>
-                  <label className="label flex items-center gap-2"><RotateCw className="w-4 h-4 text-teal-400" /> {t('phase.repetitions')}</label>
-                  <input name="repetitionCount" type="number" min="1" max="100" className="input" required defaultValue={editing?.repetitionCount ?? 10} />
-                </div>
-              </div>
-
-              {/* Schedule Protocol Inputs */}
-              <div className="pt-2 border-t border-white/10 space-y-3">
-                <p className="text-xs font-bold text-teal-300 uppercase tracking-wider">{t('config.scheduleSection')}</p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="label">{t('config.cutoffInput')}</label>
-                    <input
-                      name="morningCutoffHour"
-                      type="number"
-                      min="1"
-                      max="23"
-                      className="input"
-                      required
-                      defaultValue={editing?.morningCutoffHour ?? 12}
-                    />
-                    <span className="text-[10px] text-white/50 block mt-0.5">{t('config.cutoffHint')}</span>
-                  </div>
-                  <div>
-                    <label className="label">{t('config.restInput')}</label>
-                    <input
-                      name="minRestIntervalHours"
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      max="24"
-                      className="input"
-                      required
-                      defaultValue={editing?.minRestIntervalHours ?? 4.0}
-                    />
-                    <span className="text-[10px] text-white/50 block mt-0.5">{t('config.restHint')}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button type="submit" className="btn btn-primary flex-1">
-                  {editing ? t('common.save') : t('common.create')}
-                </button>
-                <button type="button" className="btn btn-secondary" onClick={() => { setShowForm(false); setEditing(null) }}>
-                  {t('common.cancel')}
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="flex gap-3 pt-2">
+              <button type="submit" className="btn btn-primary flex-1">
+                {editing ? t('common.save') : t('common.create')}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => { setShowForm(false); setEditing(null) }}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          </form>
         </div>
-      )}
+      </AccessibleDialog>
 
       {/* Config List */}
       {configs.length > 0 && (

@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Create New Session | EMG Acquisition Guide',
+}
 import Link from 'next/link'
 import SessionCreator from '@/app/components/admin/SessionCreator'
 

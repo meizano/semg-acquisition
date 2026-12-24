@@ -21,6 +21,7 @@ import {
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
 import VideoMidThumbnail from '@/app/components/session/VideoMidThumbnail'
+import { useAnnouncer } from '@/app/components/a11y/SrAnnouncer'
 
 interface Gesture {
   id: string
@@ -51,6 +52,7 @@ export default function SessionCreator({
 }) {
   const router = useRouter()
   const { t, getGestureLabel } = useI18n()
+  const { announce } = useAnnouncer()
 
   const sortedGestures = useMemo(() => {
     return [...gestures].sort((a, b) => a.orderIndex - b.orderIndex)
@@ -106,12 +108,24 @@ export default function SessionCreator({
 
   function moveInLadder(fromIdx: number, toIdx: number) {
     if (fromIdx === toIdx || toIdx < 0 || toIdx >= selectedGestures.length) return
+    const movedId = selectedGestures[fromIdx]
+    const movedGesture = sortedGestures.find((g) => g.id === movedId)
     setSelectedGestures((prev) => {
       const next = [...prev]
       const [moved] = next.splice(fromIdx, 1)
       next.splice(toIdx, 0, moved)
       return next
     })
+    if (movedGesture) {
+      announce(
+        t('a11y.movedGesture', {
+          gesture: getGestureLabel(movedGesture.name, movedGesture.label),
+          pos: String(toIdx + 1),
+          total: String(selectedGestures.length),
+        }),
+        'polite',
+      )
+    }
   }
 
   function handleDragStart(idx: number) {
@@ -156,11 +170,15 @@ export default function SessionCreator({
   async function createSession() {
     if (missingFields.length > 0) {
       setParticipantCollapsed(false)
-      setFormError(t('creator.missingMandatory', { fields: missingFields.join(', ') }))
+      const msg = t('creator.missingMandatory', { fields: missingFields.join(', ') })
+      setFormError(msg)
+      announce(msg, 'assertive')
       return
     }
     if (selectedGestures.length === 0) {
-      setFormError(t('creator.missingGesture'))
+      const msg = t('creator.missingGesture')
+      setFormError(msg)
+      announce(msg, 'assertive')
       return
     }
 
@@ -284,12 +302,15 @@ export default function SessionCreator({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Mandatory: Participant ID */}
               <div>
-                <label className="label">
-                  {t('participant.id')} <span className="text-rose-500 font-bold">*</span>
+                <label htmlFor="creator-participant-id" className="label">
+                  {t('participant.id')} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                 </label>
                 <input
+                  id="creator-participant-id"
                   className="input"
                   required
+                  aria-invalid={Boolean(formError && !participantId.trim())}
+                  autoComplete="off"
                   placeholder="e.g. P01"
                   value={participantId}
                   onChange={(e) => {
@@ -301,9 +322,11 @@ export default function SessionCreator({
 
               {/* Optional: Name / Initials */}
               <div>
-                <label className="label">{t('participant.name')}</label>
+                <label htmlFor="creator-participant-name" className="label">{t('participant.name')}</label>
                 <input
+                  id="creator-participant-name"
                   className="input"
+                  autoComplete="name"
                   placeholder="e.g. A.F."
                   value={participantName}
                   onChange={(e) => setParticipantName(e.target.value)}
@@ -312,14 +335,16 @@ export default function SessionCreator({
 
               {/* Mandatory: Age */}
               <div>
-                <label className="label">
-                  {t('participant.age')} <span className="text-rose-500 font-bold">*</span>
+                <label htmlFor="creator-participant-age" className="label">
+                  {t('participant.age')} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                 </label>
                 <input
+                  id="creator-participant-age"
                   type="number"
                   min={1}
                   max={120}
                   required
+                  aria-invalid={Boolean(formError && (!age.trim() || Number(age) <= 0))}
                   className="input"
                   placeholder="e.g. 24"
                   value={age}
@@ -332,8 +357,9 @@ export default function SessionCreator({
 
               {/* Optional: Condition */}
               <div>
-                <label className="label">{t('participant.condition')}</label>
+                <label htmlFor="creator-participant-condition" className="label">{t('participant.condition')}</label>
                 <input
+                  id="creator-participant-condition"
                   className="input"
                   placeholder="e.g. Healthy"
                   value={condition}
@@ -419,12 +445,13 @@ export default function SessionCreator({
             </div>
 
             {/* Session Time (Morning vs Afternoon) */}
-            <div className="pt-3 border-t border-white/10">
-              <label className="label">{t('creator.sessionTimeLabel')}</label>
+            <div className="pt-3 border-t border-white/10" role="group" aria-labelledby="session-time-group-label">
+              <p id="session-time-group-label" className="label">{t('creator.sessionTimeLabel')}</p>
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setSessionTime('PAGI')}
+                  aria-pressed={sessionTime === 'PAGI'}
                   className="p-3.5 rounded-xl border flex items-center justify-center gap-3 transition-all cursor-pointer"
                   style={{
                     background: sessionTime === 'PAGI' ? 'rgba(245, 158, 11, 0.16)' : 'var(--bg-primary)',
@@ -432,7 +459,7 @@ export default function SessionCreator({
                     color: sessionTime === 'PAGI' ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
                 >
-                  <span className="text-2xl">☀️</span>
+                  <span className="text-2xl" aria-hidden="true">☀️</span>
                   <div className="text-left">
                     <div className="text-xs uppercase font-black tracking-wider">{t('creator.morningSession')}</div>
                     <div className="text-[10px] font-medium opacity-75">
@@ -444,6 +471,7 @@ export default function SessionCreator({
                 <button
                   type="button"
                   onClick={() => setSessionTime('SORE')}
+                  aria-pressed={sessionTime === 'SORE'}
                   className="p-3.5 rounded-xl border flex items-center justify-center gap-3 transition-all cursor-pointer"
                   style={{
                     background: sessionTime === 'SORE' ? 'rgba(99, 102, 241, 0.16)' : 'var(--bg-primary)',
@@ -451,7 +479,7 @@ export default function SessionCreator({
                     color: sessionTime === 'SORE' ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
                 >
-                  <span className="text-2xl">⛅</span>
+                  <span className="text-2xl" aria-hidden="true">⛅</span>
                   <div className="text-left">
                     <div className="text-xs uppercase font-black tracking-wider">{t('creator.afternoonSession')}</div>
                     <div className="text-[10px] font-medium opacity-75">

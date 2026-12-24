@@ -126,8 +126,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="flex min-h-screen">
+      {/* Skip to main content (WCAG 2.4.1) */}
+      <a href="#main-content" className="skip-link visually-hidden">
+        {t('a11y.skipToContent')}
+      </a>
+
       {/* Retractable Sidebar */}
       <aside
+        aria-label={t('a11y.adminSidebar')}
         className={`flex flex-col fixed top-0 left-0 bottom-0 z-30 transition-[width] duration-200 ${
           collapsed ? 'w-20' : 'w-64'
         }`}
@@ -177,7 +183,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+        <nav aria-label={t('a11y.primaryNav')} className="flex-1 p-2.5 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/admin' && pathname.startsWith(item.href))
             const label = t(item.labelKey)
@@ -186,7 +192,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 key={item.href}
                 href={item.href}
                 title={collapsed ? label : undefined}
-                aria-label={label}
+                aria-label={collapsed ? label : undefined}
+                aria-current={isActive ? 'page' : undefined}
                 className={`flex items-center rounded-xl text-sm font-medium transition-all duration-200 ${
                   collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5'
                 }`}
@@ -200,7 +207,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     : undefined,
                 }}
               >
-                <span className="shrink-0">{item.icon}</span>
+                <span className="shrink-0" aria-hidden="true">{item.icon}</span>
                 {!collapsed && <span className="truncate">{label}</span>}
               </Link>
             )
@@ -251,7 +258,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       {/* Main Content */}
       <main
-        className={`flex-1 min-h-screen transition-[margin-left] duration-200 ${
+        id="main-content"
+        tabIndex={-1}
+        className={`flex-1 min-h-screen transition-[margin-left] duration-200 outline-none ${
           collapsed ? 'ml-20' : 'ml-64'
         }`}
         style={{ background: 'var(--bg-primary)' }}

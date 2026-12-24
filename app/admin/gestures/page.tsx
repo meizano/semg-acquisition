@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Gesture Library & Rest Media | EMG Acquisition Guide',
+}
 import { readAppSettings } from '@/app/lib/i18n-server'
 import GestureManager from '@/app/components/admin/GestureManager'
 

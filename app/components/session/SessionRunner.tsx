@@ -1,13 +1,21 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { PhaseType, SessionEvent } from '@/app/lib/types'
-import { CheckCircle2, ArrowLeftRight } from 'lucide-react'
-import LiveSignalPlot from '@/app/components/emg/LiveSignalPlot'
+import { CheckCircle2, ArrowLeftRight, AlertTriangle, ShieldAlert, ShieldOff } from 'lucide-react'
+import LiveSignalPlot, { type LiveTelemetry } from '@/app/components/emg/LiveSignalPlot'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
 import LanguageSwitcher from '@/app/components/i18n/LanguageSwitcher'
 import VideoMidThumbnail, { preloadVideoMidThumbnail } from '@/app/components/session/VideoMidThumbnail'
 import SessionSwitcherModal from '@/app/components/session/SessionSwitcherModal'
+import { useAnnouncer } from '@/app/components/a11y/SrAnnouncer'
 import { DEFAULT_REST_MEDIA_URL, isImageMediaUrl } from '@/app/lib/media'
+import {
+  createBaselineTracker,
+  evaluateLiveSignal,
+  updateRestBaseline,
+  type RestBaselineTracker,
+  type SignalAlertSnapshot,
+} from '@/app/lib/signal-quality'
 
 interface SessionData {
   id: string
@@ -87,11 +95,14 @@ function toStreamableMediaUrl(url: string | null | undefined): string | null {
 export default function SessionRunner({
   session,
   restMediaUrl = DEFAULT_REST_MEDIA_URL,
+  initialActionSignalGuard = true,
 }: {
   session: SessionData
   restMediaUrl?: string | null
+  initialActionSignalGuard?: boolean
 }) {
   const { t, getGestureLabel } = useI18n()
+  const { announce } = useAnnouncer()
   const { config, gesture } = session
   const displayGestureLabel = getGestureLabel(gesture.name, gesture.label)
   const gestureMediaUrl = toStreamableMediaUrl(gesture.videoUrl)
@@ -106,6 +117,36 @@ export default function SessionRunner({
   const [isPaused, setIsPaused] = useState(false)
   const [isFinished, setIsFinished] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [actionSignalGuard, setActionSignalGuard] = useState(initialActionSignalGuard)
+  const [signalAlert, setSignalAlert] = useState<SignalAlertSnapshot>({
+    type: 'NONE',
+    affectedPins: [],
+    actionRms: null,
+    restBaselineRms: null,
+    ratio: null,
+    flaggedReps: [],
+    activeChannels: 0,
+    enabledChannels: 0,
+  })
+  const restBaselineRef = useRef<RestBaselineTracker>(createBaselineTracker())
+  const restLikeStreakRef = useRef(0)
+  const flaggedRepsRef = useRef<number[]>([])
+  const signalAlertRef = useRef<SignalAlertSnapshot>(signalAlert)
+  useEffect(() => { signalAlertRef.current = signalAlert }, [signalAlert])
+
+  const toggleActionSignalGuard = useCallback(async () => {
+    const next = !actionSignalGuard
+    setActionSignalGuard(next)
+    try {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionSignalGuard: next }),
+      })
+    } catch {
+      // keep optimistic local state
+    }
+  }, [actionSignalGuard])
   const [finalAudit, setFinalAudit] = useState<{
     averageActionCompletenessPct: number
     lossPatternTitle: string
@@ -250,7 +291,123 @@ export default function SessionRunner({
 
   useEffect(() => {
     phaseRef.current = phase
+    restLikeStreakRef.current = 0
   }, [phase])
+
+  // Accessible screen-reader & XR live-region announcements on phase/state transitions
+  // (never announces the 60fps millisecond timer to avoid speech-queue spam).
+  const lastAnnouncedAlertRef = useRef<string>('NONE')
+  useEffect(() => {
+    if (screenState === 'countdown' && startCountdown !== null) {
+      announce(`${t('runner.getReady')} ${startCountdown}, ${displayGestureLabel}`, 'polite')
+    }
+  }, [screenState, startCountdown, displayGestureLabel, announce, t])
+
+  useEffect(() => {
+    if (phaseCountdown !== null) {
+      announce(`${t('runner.actionStarts')} ${phaseCountdown}`, 'polite')
+    }
+  }, [phaseCountdown, announce, t])
+
+  useEffect(() => {
+    if (screenState === 'running' && !isPaused && phaseCountdown === null) {
+      const label =
+        phase === 'PREPARATION'
+          ? t('phase.bannerPrep')
+          : phase === 'ACTION'
+          ? t('phase.bannerAction')
+          : t('phase.bannerRest')
+      announce(
+        `${label}. ${t('phase.repetitions')} ${repetition} / ${config.repetitionCount}. ${displayGestureLabel}.`,
+        'polite',
+      )
+    } else if (screenState === 'running' && isPaused) {
+      announce(t('runner.pausedTitle'), 'assertive')
+    } else if (screenState === 'finished') {
+      announce(`${t('runner.finishedTitle')}. ${displayGestureLabel}.`, 'polite')
+    }
+  }, [screenState, isPaused, phaseCountdown, phase, repetition, config.repetitionCount, displayGestureLabel, announce, t])
+
+  useEffect(() => {
+    const activeType =
+      actionSignalGuard && screenState === 'running' && !isPaused && phaseCountdown === null
+        ? signalAlert.type
+        : 'NONE'
+    if (activeType !== 'NONE' && activeType !== lastAnnouncedAlertRef.current) {
+      const msg =
+        activeType === 'POSSIBLY_REST'
+          ? `${t('signalGuard.possiblyRestTitle')}. ${t('signalGuard.possiblyRestDesc')}`
+          : activeType === 'SENSOR_CONTACT'
+          ? `${t('signalGuard.contactFaultTitle', { pins: signalAlert.affectedPins.join(', ') || 'A0–A5' })}. ${t('signalGuard.contactFaultDesc')}`
+          : t('signalGuard.noDataActionTitle')
+      announce(msg, 'assertive')
+    }
+    lastAnnouncedAlertRef.current = activeType
+  }, [actionSignalGuard, screenState, isPaused, phaseCountdown, signalAlert.type, signalAlert.affectedPins, announce, t])
+
+  const handleLiveTelemetry = useCallback((tel: LiveTelemetry) => {
+    const curPhase = phaseRef.current
+    const activeRunning = screenState === 'running' && !isPausedRef.current && phaseCountdown === null
+
+    if (activeRunning && (curPhase === 'PREPARATION' || curPhase === 'REST')) {
+      restBaselineRef.current = updateRestBaseline(restBaselineRef.current, tel)
+      restLikeStreakRef.current = 0
+    } else if (!activeRunning) {
+      // Warm up rest baseline while waiting before session starts
+      restBaselineRef.current = updateRestBaseline(restBaselineRef.current, tel)
+    }
+
+    const phaseElapsedMs =
+      activeRunning && phaseStartRef.current > 0
+        ? Math.max(0, performance.now() - phaseStartRef.current)
+        : 0
+
+    const rawEval = evaluateLiveSignal({
+      telemetry: tel,
+      phase: activeRunning ? curPhase : null,
+      phaseElapsedMs,
+      baseline: restBaselineRef.current,
+      flaggedReps: flaggedRepsRef.current,
+    })
+
+    // Debounce POSSIBLY_REST across 2 consecutive telemetry frames (~700 ms) so momentary dips don't flicker
+    let finalType = rawEval.type
+    if (rawEval.type === 'POSSIBLY_REST') {
+      restLikeStreakRef.current += 1
+      if (restLikeStreakRef.current < 2) {
+        finalType = 'NONE'
+      }
+    } else if (rawEval.type === 'NONE') {
+      restLikeStreakRef.current = 0
+    }
+
+    let nextFlagged = flaggedRepsRef.current
+    if (activeRunning && curPhase === 'ACTION' && finalType !== 'NONE') {
+      const rep = repetitionRef.current
+      if (!nextFlagged.includes(rep)) {
+        nextFlagged = [...nextFlagged, rep].sort((a, b) => a - b)
+        flaggedRepsRef.current = nextFlagged
+      }
+    }
+
+    const nextSnap: SignalAlertSnapshot = {
+      ...rawEval,
+      type: finalType,
+      flaggedReps: nextFlagged,
+    }
+
+    const prev = signalAlertRef.current
+    if (
+      prev.type !== nextSnap.type ||
+      prev.affectedPins.join(',') !== nextSnap.affectedPins.join(',') ||
+      prev.flaggedReps.length !== nextSnap.flaggedReps.length ||
+      prev.actionRms !== nextSnap.actionRms ||
+      prev.restBaselineRms !== nextSnap.restBaselineRms
+    ) {
+      signalAlertRef.current = nextSnap
+      setSignalAlert(nextSnap)
+    }
+  }, [screenState, phaseCountdown])
 
   // Direct DOM refs for timer & progress updates (avoids React re-render thrashing at 60fps)
   const timerBigRef = useRef<HTMLParagraphElement>(null)
@@ -548,6 +705,21 @@ export default function SessionRunner({
     phaseRef.current = 'PREPARATION'
     lastReportedPhaseRef.current = null
     timeRemainingRef.current = config.preparationDuration
+    restBaselineRef.current = createBaselineTracker()
+    restLikeStreakRef.current = 0
+    flaggedRepsRef.current = []
+    const cleanAlert: SignalAlertSnapshot = {
+      type: 'NONE',
+      affectedPins: [],
+      actionRms: null,
+      restBaselineRms: null,
+      ratio: null,
+      flaggedReps: [],
+      activeChannels: 0,
+      enabledChannels: 0,
+    }
+    signalAlertRef.current = cleanAlert
+    setSignalAlert(cleanAlert)
     setPhase('PREPARATION')
     setRepetition(1)
     setIsRunning(false)
@@ -594,6 +766,11 @@ export default function SessionRunner({
           status: string
           startedAt?: string | null
           activeControlledSessionId?: string | null
+          actionSignalGuard?: boolean
+        }
+
+        if (typeof data.actionSignalGuard === 'boolean') {
+          setActionSignalGuard((prev) => (prev === data.actionSignalGuard ? prev : data.actionSignalGuard!))
         }
 
         // Auto-follow when researcher switches to Previous / Selected Gesture
@@ -871,6 +1048,7 @@ export default function SessionRunner({
           countdownValue,
           countdownKind,
           videoPlaying,
+          signalAlert: signalAlertRef.current,
         }),
       }).catch(() => {})
     }
@@ -1064,6 +1242,15 @@ export default function SessionRunner({
               defaultView="amp"
               title={t('runner.liveWaitingTitle')}
               collapsible
+              onTelemetry={handleLiveTelemetry}
+              alertLevel={actionSignalGuard ? signalAlert.type : 'NONE'}
+              alertBadgeText={
+                actionSignalGuard && signalAlert.type === 'SENSOR_CONTACT'
+                  ? t('signalGuard.badgeContact')
+                  : actionSignalGuard && signalAlert.type === 'NO_DATA'
+                  ? t('signalGuard.badgeNoData')
+                  : null
+              }
             />
           </div>
 
@@ -1315,8 +1502,28 @@ export default function SessionRunner({
           )}
         </div>
 
-        {/* Right: Language, Hardware Status Indicator & Sesi ID */}
-        <div className="flex items-center gap-2.5">
+        {/* Right: Action Guard Toggle, Language, Hardware Status Indicator & Sesi ID */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={toggleActionSignalGuard}
+            aria-pressed={actionSignalGuard}
+            title={t('signalGuard.toggleTooltip')}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+              actionSignalGuard
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30'
+                : 'bg-white/5 border-white/15 text-white/55 hover:text-white'
+            }`}
+          >
+            {actionSignalGuard ? (
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+            ) : (
+              <ShieldOff className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {t('signalGuard.shortLabel')}: {actionSignalGuard ? t('common.on') : t('common.off')}
+            </span>
+          </button>
           <LanguageSwitcher compact />
           {/* Live Hardware Status Pill */}
           <div
@@ -1362,22 +1569,72 @@ export default function SessionRunner({
         </div>
       </div>
 
-      {/* Disconnect Alert Banner while running (floating overlay — zero layout shift) */}
-      {(!hwStatus.deviceConnected || !hwStatus.online) && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 w-[calc(100%-3rem)] max-w-3xl p-3 rounded-xl bg-rose-600/95 border-2 border-rose-300 text-white flex items-center justify-between shadow-2xl z-40 animate-pulse">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">⚠️</span>
-            <div>
-              <strong className="block text-sm font-black uppercase tracking-wider text-white">
-                {t('runner.hwWarningTitle')}
-              </strong>
-              <span className="text-xs text-rose-100 font-semibold">
-                {hwStatus.online ? t('runner.hwOffDesc') : t('runner.bridgeOffDesc')}
-              </span>
+      {/* Action Signal Quality & Disconnect Alert Banner while running (floating overlay — zero layout shift) */}
+      {(() => {
+        const hwOffline = !hwStatus.deviceConnected || !hwStatus.online
+        const effectiveType = !actionSignalGuard
+          ? 'NONE'
+          : hwOffline
+          ? 'NO_DATA'
+          : signalAlert.type
+        if (effectiveType === 'NONE' || screenState !== 'running' || isPaused || phaseCountdown !== null) {
+          return null
+        }
+        const isRestLike = effectiveType === 'POSSIBLY_REST'
+        const isContact = effectiveType === 'SENSOR_CONTACT'
+        const isDuringAction = phase === 'ACTION'
+        const pinsText = signalAlert.affectedPins.join(', ')
+        const metricsText =
+          signalAlert.actionRms !== null
+            ? signalAlert.restBaselineRms !== null && signalAlert.ratio !== null
+              ? t('signalGuard.rmsComparison', {
+                  action: signalAlert.actionRms.toFixed(1),
+                  rest: signalAlert.restBaselineRms.toFixed(1),
+                  ratio: signalAlert.ratio.toFixed(2),
+                })
+              : t('signalGuard.rmsOnly', { action: signalAlert.actionRms.toFixed(1) })
+            : null
+
+        return (
+          <div
+            role="alert"
+            className={`fixed top-16 left-1/2 -translate-x-1/2 w-[calc(100%-3rem)] max-w-3xl p-3 rounded-xl border-2 text-white flex items-center justify-between gap-3 shadow-2xl z-40 animate-pulse ${
+              isRestLike
+                ? 'bg-amber-600/95 border-amber-200'
+                : 'bg-rose-600/95 border-rose-300'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <AlertTriangle className="w-6 h-6 shrink-0 text-white" />
+              <div className="min-w-0">
+                <strong className="block text-sm font-black uppercase tracking-wider text-white">
+                  {isRestLike
+                    ? t('signalGuard.possiblyRestTitle')
+                    : isContact
+                    ? t('signalGuard.contactFaultTitle', { pins: pinsText || 'A0–A5' })
+                    : isDuringAction
+                    ? t('signalGuard.noDataActionTitle')
+                    : t('runner.hwWarningTitle')}
+                </strong>
+                <span className="text-xs text-white/95 font-semibold block">
+                  {isRestLike
+                    ? t('signalGuard.possiblyRestDesc')
+                    : isContact
+                    ? t('signalGuard.contactFaultDesc')
+                    : hwStatus.online
+                    ? t('runner.hwOffDesc')
+                    : t('runner.bridgeOffDesc')}
+                </span>
+                {metricsText && (
+                  <span className="text-[11px] font-mono font-bold text-white/90 block mt-0.5">
+                    {metricsText}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Phase Banner */}
       <div
@@ -1401,7 +1658,13 @@ export default function SessionRunner({
             <div
               className="w-full rounded-2xl overflow-hidden transition-colors duration-300 relative shrink-0 h-[clamp(240px,36vh,360px)] lg:h-[clamp(330px,50vh,520px)]"
               style={{
-                border: `3px solid ${phaseStyle.border}`,
+                border: `3px solid ${
+                  actionSignalGuard && screenState === 'running' && !isPaused && phase === 'ACTION' && signalAlert.type === 'POSSIBLY_REST'
+                    ? '#f59e0b'
+                    : actionSignalGuard && screenState === 'running' && !isPaused && (signalAlert.type === 'NO_DATA' || signalAlert.type === 'SENSOR_CONTACT')
+                    ? '#ef4444'
+                    : phaseStyle.border
+                }`,
                 background: '#000',
                 contain: 'layout paint',
               }}
@@ -1429,10 +1692,11 @@ export default function SessionRunner({
                 )
               }
               return (
-                <video
-                  key="runner-persistent-video"
-                  ref={attachVideoRef}
-                  className="w-full h-full object-contain bg-black"
+                  <video
+                    key="runner-persistent-video"
+                    ref={attachVideoRef}
+                    aria-label={isRest ? t('runner.relaxTitle') : `${t('runner.gesturePreviewBadge')}: ${displayGestureLabel}`}
+                    className="w-full h-full object-contain bg-black"
                   style={{ transform: 'translateZ(0)', willChange: 'transform' }}
                   autoPlay
                   loop
@@ -1553,7 +1817,14 @@ export default function SessionRunner({
                     {formatTime(timeRemainingRef.current)}
                   </span>
                 </div>
-                <div className="progress-bar h-3.5 bg-black/50 border border-white/15">
+                <div
+                  role="progressbar"
+                  aria-label={t('runner.phaseRemaining')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(Math.min(100, Math.max(0, initialPhaseProgress)))}
+                  className="progress-bar h-3.5 bg-black/50 border border-white/15"
+                >
                   <div
                     ref={phaseProgressBarRef}
                     className="progress-bar-fill"
@@ -1573,7 +1844,14 @@ export default function SessionRunner({
                   <span className="font-extrabold text-white uppercase tracking-wider">{t('runner.sessionProgress')}</span>
                   <span className="font-black text-teal-300 text-sm">{Math.round(totalProgress)}%</span>
                 </div>
-                <div className="progress-bar h-3.5 bg-black/50 border border-white/15">
+                <div
+                  role="progressbar"
+                  aria-label={t('runner.sessionProgress')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(totalProgress)}
+                  className="progress-bar h-3.5 bg-black/50 border border-white/15"
+                >
                   <div
                     className="progress-bar-fill"
                     style={{
@@ -1593,6 +1871,17 @@ export default function SessionRunner({
               defaultView="amp"
               title={t('runner.liveRunningTitle')}
               collapsible
+              onTelemetry={handleLiveTelemetry}
+              alertLevel={actionSignalGuard && !isPaused ? signalAlert.type : 'NONE'}
+              alertBadgeText={
+                !actionSignalGuard || isPaused || signalAlert.type === 'NONE'
+                  ? null
+                  : signalAlert.type === 'POSSIBLY_REST'
+                  ? t('signalGuard.badgePossiblyRest')
+                  : signalAlert.type === 'SENSOR_CONTACT'
+                  ? t('signalGuard.badgeContact')
+                  : t('signalGuard.badgeNoData')
+              }
             />
           </aside>
         </div>

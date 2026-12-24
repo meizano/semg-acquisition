@@ -1,10 +1,11 @@
 import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import './globals.css'
-import { getServerI18n, getServerTheme } from '@/app/lib/i18n-server'
+import { getServerI18n, getServerTheme, readAppSettings } from '@/app/lib/i18n-server'
 import { colorModeToMetaContent } from '@/app/lib/theme-shared'
 import { I18nProvider } from '@/app/components/i18n/I18nProvider'
 import { ThemeProvider } from '@/app/components/theme/ThemeProvider'
+import { SrAnnouncerProvider } from '@/app/components/a11y/SrAnnouncer'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +31,7 @@ export default async function RootLayout({
   children: React.ReactNode
 }>) {
   const [i18n, theme] = await Promise.all([getServerI18n(), getServerTheme()])
+  const { xrAccessibleMode } = readAppSettings()
   const metaColorScheme = colorModeToMetaContent(theme.colorMode)
   const initialResolvedMode = theme.colorMode === 'light' ? 'light' : 'dark'
 
@@ -40,6 +42,7 @@ export default async function RootLayout({
       data-color-mode={theme.colorMode}
       data-resolved-mode={initialResolvedMode}
       data-dark-plots={theme.darkPlots ? 'true' : 'false'}
+      data-xr-mode={xrAccessibleMode ? 'true' : 'false'}
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
@@ -47,7 +50,7 @@ export default async function RootLayout({
         <meta name="color-scheme" content={metaColorScheme} />
       </head>
       <body className="min-h-full flex flex-col">
-        <ThemeProvider initialTheme={theme}>
+        <ThemeProvider initialTheme={theme} initialXrMode={xrAccessibleMode}>
           <I18nProvider
             initialLang={i18n.lang}
             initialLanguages={i18n.languages}
@@ -55,7 +58,7 @@ export default async function RootLayout({
             initialGestureLabels={i18n.gestureLabels}
             fallbackCode={i18n.fallbackCode}
           >
-            {children}
+            <SrAnnouncerProvider>{children}</SrAnnouncerProvider>
           </I18nProvider>
         </ThemeProvider>
       </body>

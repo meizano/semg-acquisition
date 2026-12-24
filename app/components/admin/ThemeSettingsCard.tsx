@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { Palette, Sun, Moon, Monitor, Check, Activity, ChevronDown, ChevronUp } from 'lucide-react'
+import { useId, useState } from 'react'
+import { Palette, Sun, Moon, Monitor, Check, Activity, ChevronDown, ChevronUp, Glasses } from 'lucide-react'
 import { useTheme } from '@/app/components/theme/ThemeProvider'
 import { THEME_PRESETS, type ColorMode } from '@/app/lib/theme-shared'
 import { useI18n } from '@/app/components/i18n/I18nProvider'
@@ -9,9 +9,11 @@ import LanguageSwitcher from '@/app/components/i18n/LanguageSwitcher'
 import HelpTooltip from '@/app/components/ui/HelpTooltip'
 
 export default function ThemeSettingsCard() {
-  const { colorMode, theme, darkPlots, systemMode, saving, updateTheme } = useTheme()
+  const { colorMode, theme, darkPlots, xrAccessibleMode, systemMode, saving, updateTheme } = useTheme()
   const { t } = useI18n()
   const [collapsed, setCollapsed] = useState(false)
+  const darkPlotsId = useId()
+  const xrModeId = useId()
 
   const systemModeLabel =
     systemMode === 'dark' ? t('theme.modeDark') : t('theme.modeLight')
@@ -203,25 +205,58 @@ export default function ThemeSettingsCard() {
           borderColor: 'var(--border-default)',
         }}
       >
-        <div className="flex items-start gap-2.5">
+        <label htmlFor={darkPlotsId} className="flex items-start gap-2.5 cursor-pointer flex-1">
           <Activity
+            aria-hidden="true"
             className="w-4 h-4 mt-0.5 shrink-0"
             style={{ color: 'var(--color-accent)' }}
           />
           <div>
-            <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+            <span className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
               {t('theme.darkPlotsTitle')}
-            </p>
-            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            </span>
+            <span className="text-[11px] mt-0.5 block" style={{ color: 'var(--text-muted)' }}>
               {t('theme.darkPlotsDesc')}
-            </p>
+            </span>
           </div>
-        </div>
+        </label>
         <input
+          id={darkPlotsId}
           type="checkbox"
           checked={darkPlots}
           onChange={(e) => void updateTheme({ darkPlots: e.target.checked })}
-          aria-label={t('theme.darkPlotsTitle')}
+          className="w-5 h-5 cursor-pointer shrink-0"
+        />
+      </div>
+
+      {/* XR / Spatial & Large-Target Accessibility Mode Toggle */}
+      <div
+        className="flex items-center justify-between gap-4 p-3.5 rounded-xl border"
+        style={{
+          background: 'var(--bg-primary)',
+          borderColor: xrAccessibleMode ? 'var(--color-accent)' : 'var(--border-default)',
+        }}
+      >
+        <label htmlFor={xrModeId} className="flex items-start gap-2.5 cursor-pointer flex-1">
+          <Glasses
+            aria-hidden="true"
+            className="w-4 h-4 mt-0.5 shrink-0"
+            style={{ color: 'var(--color-accent)' }}
+          />
+          <div>
+            <span className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
+              {t('a11y.xrModeTitle')}
+            </span>
+            <span className="text-[11px] mt-0.5 block" style={{ color: 'var(--text-muted)' }}>
+              {t('a11y.xrModeDesc')}
+            </span>
+          </div>
+        </label>
+        <input
+          id={xrModeId}
+          type="checkbox"
+          checked={xrAccessibleMode}
+          onChange={(e) => void updateTheme({ xrAccessibleMode: e.target.checked })}
           className="w-5 h-5 cursor-pointer shrink-0"
         />
       </div>

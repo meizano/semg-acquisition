@@ -2,6 +2,7 @@ import { prisma } from '@/app/lib/prisma'
 import { notFound } from 'next/navigation'
 import SessionController from '@/app/components/admin/SessionController'
 import type { SessionStatus } from '@/app/lib/types'
+import { readAppSettings } from '@/app/lib/i18n-server'
 
 export default async function AdminSessionDetailPage({ 
   params 
@@ -77,12 +78,15 @@ export default async function AdminSessionDetailPage({
     emgCount: batchEmgCounts.get(s.id) ?? 0,
   }))
 
+  const { actionSignalGuard } = readAppSettings()
+
   return (
     <div className="container mx-auto py-10 flex justify-center px-4">
       {/* Memanggil Panel Kontrol Peneliti */}
       <SessionController 
         sessionId={session.id}
         initialStatus={session.status as SessionStatus}
+        initialActionSignalGuard={actionSignalGuard}
         gestureId={session.gesture.id}
         gestureName={session.gesture.name}
         gestureLabel={session.gesture.label}

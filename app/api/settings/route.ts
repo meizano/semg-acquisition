@@ -22,6 +22,8 @@ export async function GET() {
   return NextResponse.json({
     language: settings.language,
     restMediaUrl: settings.restMediaUrl,
+    actionSignalGuard: settings.actionSignalGuard,
+    xrAccessibleMode: settings.xrAccessibleMode,
     ...theme,
   })
 }
@@ -32,6 +34,8 @@ export async function POST(req: NextRequest) {
     theme?: string
     darkPlots?: boolean
     restMediaUrl?: string | null
+    actionSignalGuard?: boolean
+    xrAccessibleMode?: boolean
   }
   try {
     body = (await req.json()) as typeof body
@@ -44,6 +48,8 @@ export async function POST(req: NextRequest) {
     theme?: ThemePresetId
     darkPlots?: boolean
     restMediaUrl?: string | null
+    actionSignalGuard?: boolean
+    xrAccessibleMode?: boolean
   } = {}
 
   if (body.colorMode !== undefined) {
@@ -65,6 +71,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'darkPlots must be boolean' }, { status: 400 })
     }
     patch.darkPlots = body.darkPlots
+  }
+
+  if (body.actionSignalGuard !== undefined) {
+    if (typeof body.actionSignalGuard !== 'boolean') {
+      return NextResponse.json({ error: 'actionSignalGuard must be boolean' }, { status: 400 })
+    }
+    patch.actionSignalGuard = body.actionSignalGuard
+  }
+
+  if (body.xrAccessibleMode !== undefined) {
+    if (typeof body.xrAccessibleMode !== 'boolean') {
+      return NextResponse.json({ error: 'xrAccessibleMode must be boolean' }, { status: 400 })
+    }
+    patch.xrAccessibleMode = body.xrAccessibleMode
   }
 
   if (body.restMediaUrl !== undefined) {

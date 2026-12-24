@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/app/lib/prisma'
+import { evaluateRecordedActionQuality, type SignalAlertType } from '@/app/lib/signal-quality'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +33,9 @@ interface PhaseSegmentRow {
   start_ms: number
   end_ms: number
   sample_count: number
+  avg_rms: number | null
+  clipped_count: number
+  flat_count: number
 }
 
 interface BucketRow {
@@ -126,6 +130,16 @@ export async function GET(
             "sampleIndex",
             "elapsedMs",
             phase,
+            SQRT(GREATEST(0.0, p1, p2, p3, p4, p5, p6)) AS peak_rms,
+            (
+              r1 >= 4090 OR (r1 > 0 AND r1 <= 5) OR
+              r2 >= 4090 OR (r2 > 0 AND r2 <= 5) OR
+              r3 >= 4090 OR (r3 > 0 AND r3 <= 5) OR
+              r4 >= 4090 OR (r4 > 0 AND r4 <= 5) OR
+              r5 >= 4090 OR (r5 > 0 AND r5 <= 5) OR
+              r6 >= 4090 OR (r6 > 0 AND r6 <= 5)
+            ) AS is_clipped,
+            (GREATEST(p1, p2, p3, p4, p5, p6) < 4.0) AS is_flat,
             CASE WHEN LAG(phase) OVER (ORDER BY "sampleIndex") IS DISTINCT FROM phase THEN 1 ELSE 0 END AS is_new
           FROM "EmgRecord"
           WHERE "sessionId" = ${sessionId}
@@ -134,6 +148,9 @@ export async function GET(
           SELECT
             "elapsedMs",
             phase,
+            peak_rms,
+            is_clipped,
+            is_flat,
             SUM(is_new) OVER (ORDER BY "sampleIndex") AS grp
           FROM ordered
         )
@@ -141,7 +158,10 @@ export async function GET(
           phase,
           MIN("elapsedMs")::int AS start_ms,
           MAX("elapsedMs")::int AS end_ms,
-          COUNT(*)::int AS sample_count
+          COUNT(*)::int AS sample_count,
+          AVG(peak_rms)::double precision AS avg_rms,
+          COUNT(*) FILTER (WHERE is_clipped)::int AS clipped_count,
+          COUNT(*) FILTER (WHERE is_flat)::int AS flat_count
         FROM grouped
         GROUP BY grp, phase
         ORDER BY start_ms ASC
@@ -301,6 +321,51 @@ export async function GET(
       }))
     }
 
+    // Compute session REST baseline RMS (sample-weighted across REST segments, fallback PREPARATION)
+    const restSegs = segmentRows.filter((seg) => seg.phase === 'REST' && seg.sample_count >= 50 && seg.avg_rms !== null)
+    const prepSegs = segmentRows.filter((seg) => seg.phase === 'PREPARATION' && seg.sample_count >= 50 && seg.avg_rms !== null)
+    const baselinePool = restSegs.length > 0 ? restSegs : prepSegs
+    const baselineWeight = baselinePool.reduce((acc, seg) => acc + seg.sample_count, 0)
+    const restBaselineRms =
+      baselineWeight > 0
+        ? Math.round(
+            (baselinePool.reduce((acc, seg) => acc + (seg.avg_rms ?? 0) * seg.sample_count, 0) / baselineWeight) * 10
+          ) / 10
+        : null
+
+    const annotatedSegments = segmentRows.map((seg) => {
+      const avgRms = seg.avg_rms !== null ? Math.round(seg.avg_rms * 10) / 10 : null
+      const clippedPct = seg.sample_count > 0 ? Math.round((seg.clipped_count / seg.sample_count) * 1000) / 10 : 0
+      const flatPct = seg.sample_count > 0 ? Math.round((seg.flat_count / seg.sample_count) * 1000) / 10 : 0
+      let warning: SignalAlertType = 'NONE'
+      let ratio: number | null = null
+      if (seg.phase === 'ACTION' && seg.end_ms - seg.start_ms >= 250) {
+        const evalRes = evaluateRecordedActionQuality({
+          actionSamples: seg.sample_count,
+          actionAvgRms: avgRms,
+          restAvgRms: restBaselineRms,
+          clippedPct,
+          flatPct,
+        })
+        warning = evalRes.warning
+        ratio = evalRes.ratio
+      }
+      return {
+        phase: seg.phase,
+        startMs: seg.start_ms,
+        endMs: seg.end_ms,
+        sampleCount: seg.sample_count,
+        avgRms,
+        clippedPct,
+        warning,
+        ratio,
+      }
+    })
+
+    const flaggedActionSegments = annotatedSegments.filter(
+      (seg) => seg.phase === 'ACTION' && seg.warning !== 'NONE'
+    ).length
+
     return NextResponse.json({
       session,
       summary: {
@@ -310,6 +375,8 @@ export async function GET(
         msMax,
         durationMs,
         estimatedRateHz,
+        restBaselineRms,
+        flaggedActionSegments,
         phaseCounts: {
           PREPARATION: s.prep_count,
           ACTION: s.action_count,
@@ -318,12 +385,7 @@ export async function GET(
         },
         channelSummary,
       },
-      phaseSegments: segmentRows.map((seg) => ({
-        phase: seg.phase,
-        startMs: seg.start_ms,
-        endMs: seg.end_ms,
-        sampleCount: seg.sample_count,
-      })),
+      phaseSegments: annotatedSegments,
       window: {
         startMs: winStart,
         endMs: effectiveEnd,

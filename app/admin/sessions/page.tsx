@@ -1,4 +1,9 @@
+import type { Metadata } from 'next'
 import { prisma } from '@/app/lib/prisma'
+
+export const metadata: Metadata = {
+  title: 'Session History | EMG Acquisition Guide',
+}
 import SessionHistory from '@/app/components/admin/SessionHistory'
 
 export const dynamic = 'force-dynamic'

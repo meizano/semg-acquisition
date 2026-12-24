@@ -739,3 +739,97 @@ html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text
 html[data-resolved-mode="light"][data-dark-plots="true"] .emg-plot-surface .text-teal-200 {
   color: #99f6e4;
 }
+
+/* ============================================
+   ACCESSIBILITY (WCAG 2.2 AA, WAI-ARIA, XR)
+   ============================================ */
+
+/* Visually hidden utility that reveals focusable skip links on :focus-within/:active */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 9999;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0.75rem;
+  background: var(--color-accent-strong);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.875rem;
+  text-decoration: none;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Global keyboard / gaze / switch focus indicator */
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+/* Target size minimum (WCAG 2.5.8) */
+:where(button, a.btn, input[type="checkbox"], input[type="radio"]) {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+}
+
+/* XR / Spatial Gaze / Hand-Raycast / Coarse Pointer Mode (>= 44x44px comfortable targets) */
+@media (pointer: coarse) {
+  :where(button, a.btn, select, input:not([type="checkbox"]):not([type="radio"])) {
+    min-block-size: 44px;
+  }
+}
+
+html[data-xr-mode="true"] :where(button, a.btn, select, input:not([type="checkbox"]):not([type="radio"]), nav a) {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+
+html[data-xr-mode="true"] :where(input[type="checkbox"], input[type="radio"]) {
+  min-block-size: 28px;
+  min-inline-size: 28px;
+}
+
+html[data-xr-mode="true"] :where(a:any-link, button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 4px solid var(--color-accent);
+  outline-offset: 4px;
+}
+
+/* High Contrast / Forced Colors Mode (Windows HCM, assistive overrides) */
+@media (forced-colors: active) {
+  :where(a:any-link, button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
+  .glass-card,
+  .btn,
+  dialog {
+    border: 1px solid CanvasText !important;
+  }
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

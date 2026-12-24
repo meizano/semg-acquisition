@@ -38,6 +38,8 @@ const FILE_CACHE_TTL_MS = 3_000
 export interface AppSettings extends ThemeSettings {
   language: string
   restMediaUrl: string | null
+  actionSignalGuard: boolean
+  xrAccessibleMode: boolean
 }
 
 function isSafeMediaUrl(url: string): boolean {
@@ -114,6 +116,8 @@ export function readAppSettings(): AppSettings {
   const defaults: AppSettings = {
     language: 'id',
     restMediaUrl: DEFAULT_REST_MEDIA_URL,
+    actionSignalGuard: true,
+    xrAccessibleMode: false,
     ...DEFAULT_THEME_SETTINGS,
   }
   try {
@@ -141,6 +145,14 @@ export function readAppSettings(): AppSettings {
             : defaults.theme,
         darkPlots:
           typeof parsed.darkPlots === 'boolean' ? parsed.darkPlots : defaults.darkPlots,
+        actionSignalGuard:
+          typeof parsed.actionSignalGuard === 'boolean'
+            ? parsed.actionSignalGuard
+            : defaults.actionSignalGuard,
+        xrAccessibleMode:
+          typeof parsed.xrAccessibleMode === 'boolean'
+            ? parsed.xrAccessibleMode
+            : defaults.xrAccessibleMode,
       }
       settingsCache = { data: parsedSettings, checkedAt: Date.now() }
       return parsedSettings
@@ -172,6 +184,14 @@ export function writeAppSettings(patch: Partial<AppSettings>): AppSettings {
       patch.theme && VALID_THEMES.has(patch.theme) ? patch.theme : current.theme,
     darkPlots:
       typeof patch.darkPlots === 'boolean' ? patch.darkPlots : current.darkPlots,
+    actionSignalGuard:
+      typeof patch.actionSignalGuard === 'boolean'
+        ? patch.actionSignalGuard
+        : current.actionSignalGuard,
+    xrAccessibleMode:
+      typeof patch.xrAccessibleMode === 'boolean'
+        ? patch.xrAccessibleMode
+        : current.xrAccessibleMode,
   }
   const payload = JSON.stringify(merged, null, 2) + '\n'
   fs.writeFileSync(SETTINGS_PATH, payload, 'utf-8')
