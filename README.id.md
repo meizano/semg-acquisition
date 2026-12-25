@@ -1,5 +1,12 @@
 # Sistem Akuisisi sEMG
 
+🇬🇧 [English](README.md) · 🇮🇩 **Bahasa Indonesia**
+
+**Dokumentasi (3 Bahasa):**
+- **Deskripsi Perangkat Lunak:** 🇬🇧 [English](docs/SOFTWARE_DESCRIPTION.md) · 🇲🇾 [Bahasa Malaysia](docs/PENERANGAN_PERISIAN.md) · 🇮🇩 [Bahasa Indonesia](docs/DESKRIPSI_PERANGKAT_LUNAK.md)
+- **Manual Pengguna:** 🇬🇧 [English](docs/USER_MANUAL.md) · 🇲🇾 [Bahasa Malaysia](docs/MANUAL_PENGGUNA_MS.md) · 🇮🇩 [Bahasa Indonesia](docs/MANUAL_PENGGUNA.md)
+- **Kontrol LLM / XR (Server MCP):** [docs/MCP_GUIDE.md](docs/MCP_GUIDE.md) (`http://127.0.0.1:3000/api/mcp` & `npm run mcp`)
+
 Sistem akuisisi data untuk merekam sinyal electromyography permukaan (sEMG) dari 12 gesture jari-telapak tangan. Dibuat untuk penelitian *Machine Learning-Based sEMG Finger-Palm Gesture Classification for One-Handed Mixed Reality Text Input*.
 
 Sistem ini terdiri dari tiga bagian yang berjalan di satu PC Windows:

@@ -2,7 +2,7 @@
 
 🇬🇧 [English](USER_MANUAL.md) · 🇲🇾 **Bahasa Malaysia** · 🇮🇩 [Bahasa Indonesia](MANUAL_PENGGUNA.md)
 
-Penerangan Perisian: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENERANGAN_PERISIAN.md](PENERANGAN_PERISIAN.md) · [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md)
+Penerangan Perisian: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENERANGAN_PERISIAN.md](PENERANGAN_PERISIAN.md) · [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md) · Panduan MCP: [MCP_GUIDE.md](MCP_GUIDE.md)
 
 ---
 
@@ -36,27 +36,30 @@ Penerangan Perisian: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENE
    ```powershell
    psql -U postgres -c "CREATE DATABASE emg_db;"
    ```
-2. Pasang pakej web dan cipta fail `.env` (jangan muat naik `.env` ke Git):
+2. Pasang pakej web dan salin `.env.example` kepada `.env` (jangan muat naik `.env` ke Git):
    ```powershell
    npm install
+   copy .env.example .env
    ```
    ```env
    DATABASE_URL="postgresql://postgres:<kata-laluan>@localhost:5432/emg_db"
    JWT_SECRET="<rentetan-rawak-panjang>"
+   MCP_API_KEY="" # pilihan: hanya diperlukan bagi akses jauh LAN LLM / XR ke /api/mcp
    ```
-3. Tolak skema & jana klien Prisma:
+3. Tolak skema, jana klien Prisma, dan isi data lalai (admin lalai, konfigurasi aktif, dan 12 gestur kanonik — tidak memadam data sedia ada):
    ```powershell
-   npx prisma db push
-   npx prisma generate
+   npm run db:setup
    ```
-   > Jangan jalankan `prisma migrate reset` pada pangkalan data yang mengandungi rakaman.
+   *(Anda juga boleh menggunakan DDL SQL kendiri melalui `psql -U postgres -d emg_db -f prisma/schema.sql`, diikuti `npx prisma generate` dan `npm run db:seed`. Jangan jalankan `prisma migrate reset` pada pangkalan data yang mengandungi rakaman.)*
 
 4. **Jalankan dalam Mod Produksi (Disyorkan — Pantas, Tanpa Lengahan Kompilasi):**
-   ```powershell
-   npm run build
-   npm run start
-   ```
-   *(Untuk pembangunan kod sahaja, guna `npm run dev`.)*
+   - **Pelancar Windows satu klik:** dwi-klik **`start-app.bat`** (menyemak keperluan, memulakan `emg_bridge.py` + `npm run start`, membuka `/admin`; menyokong `--rebuild`, `--sim`, `--ble`, `--usb`, `--no-bridge`). Hentikan dengan **`stop-app.bat`**.
+   - **Terminal manual:**
+     ```powershell
+     npm run build
+     npm run start
+     ```
+     *(Untuk pembangunan kod sahaja, guna `npm run dev`.)*
 5. Buka **http://localhost:3000/admin**. Akaun lalai kali pertama ialah `admin` / `admin123` — **tukar kata laluan ini sebelum merakam data peserta sebenar**.
 
 ---
@@ -107,7 +110,7 @@ Sebelum setiap sesi peserta, buka **Semakan Peranti** (`/admin/device`):
 
 1. **Bahasa:** Tukar antara **English**, **Bahasa Malaysia**, dan **Bahasa Indonesia** melalui bar sisi atau `/admin/config`.
    - *Menambah bahasa baharu:* salin `lang/en.json` kepada `lang/<kod>.json` (contohnya `lang/sg.json`), kemas kini `"lang.name"` dan terjemahan, lalu muat semula — bahasa baharu akan muncul secara automatik.
-2. **Tema & Mod Warna:** Pilih **Gelap**, **Cerah**, atau **Sistem**, pilih daripada 9 tema warna (*Bio-Teal*, *Monokai Dark Soda*, *Crimson Pulse*, *Solar Amber*, dsb.), dan hidupkan/matikan **Kekalkan Plot Isyarat Gelap dalam Mod Cerah**. Tetapan disimpan dalam `settings.json`.
+2. **Tema, Mod Warna & Kebolehcapaian XR:** Pilih **Gelap**, **Cerah**, atau **Sistem**, pilih daripada 9 tema warna (*Bio-Teal*, *Monokai Dark Soda*, *Crimson Pulse*, *Solar Amber*, dsb.), togol **Kekalkan Plot Isyarat Gelap dalam Mod Cerah**, dan pilihan untuk menghidupkan **Mod Kebolehcapaian XR & Sasaran Besar** (`>= 44×44 px` & garis fokus tebal bagi tatapan mata / pancaran tangan XR serta peranti bantuan). Tetapan disimpan dalam `settings.json`.
 3. **Protokol Pemasa:** Tetapkan tempoh `Persediaan` (`3 s`), `Aksi` (`5 s`), `Rehat` (`3 s`), `Ulangan` (`10×`), waktu potong Pagi/Petang, serta selang rehat otot minimum, kemudian aktifkan satu konfigurasi.
 
 ---
@@ -143,7 +146,8 @@ Sebelum setiap sesi peserta, buka **Semakan Peranti** (`/admin/device`):
 - **Mula Semula (Restart):** Mengosongkan sampel bagi gestur semasa sahaja dan menetapkannya semula ke Ulangan #1 (gestur lain tidak terjejas).
 - **Gestur Sebelumnya / Pilih Gestur:** Lompat ke mana-mana gestur dalam urutan sesi peserta.
 - **Batal Sesi (butang atas):** Membuang sesi belum mula atau sedang berjalan tanpa memadam gestur yang telah selesai sebelumnya.
-- **Pemantau Langsung & Audit Tamat Sesi:** Pantau status Skrin Peserta secara langsung; selepas tamat, semak **Ringkasan Data & Audit Kelengkapan Langsung** terus di bawah panel kawalan.
+- **Amaran Isyarat Aksi (`Action Guard: HIDUP / MATI`):** Togol dalam Panel Penyelidik (atau bar atas Skrin Peserta; disegerakkan secara langsung dan disimpan dalam `settings.json`). Apabila HIDUP semasa rakaman, sistem menentukur garis dasar `PREPARATION`/`REST` dan memberi amaran serta-merta berwarna **merah jambu** jika sensor terputus atau klip/mendatar (`TIADA DATA` / `RALAT SENSOR` beserta pin `A0–A5`), atau berwarna **jingga** jika isyarat semasa `ACTION` kelihatan seperti `REST` (`RMS AKSI < 1.25× garis dasar REHAT` selepas tempoh reaksi `650 ms`), sambil menjejak ulangan yang ditandakan.
+- **Pemantau Langsung & Audit Tamat Sesi:** Pantau status Skrin Peserta secara langsung; selepas tamat, semak **Ringkasan Data & Audit Kelengkapan Langsung** (termasuk lencana `Aksi ≈ Rehat` / `Ralat Sensor`) terus di bawah panel kawalan.
 
 ---
 
@@ -154,8 +158,10 @@ Sebelum setiap sesi peserta, buka **Semakan Peranti** (`/admin/device`):
    - Pada **1000 Hz**, 5 s × 10 ulangan menyasarkan **50,000 sampel AKSI** (5,000/ulangan).
    - Rakaman legasi **200 Hz** dinilai pada sasaran **10,000 sampel**; **BLE 100 Hz** pada **5,000 sampel**.
    - Setiap baris memaparkan `Hz diukur / Hz nominal` dan menandakan sisihan melebihi `10%`.
+   - Togol **Amaran Isyarat Aksi: HIDUP / MATI** di bahagian atas jadual audit untuk menyorot gestur di mana rakaman `ACTION` menyerupai `REST` (`Aksi ≈ Rehat (nisbah×)`) atau elektrod mengalami klip/mendatar (`Ralat Sensor`).
 3. **Paparan Isyarat Penuh & Windowing:** Klik **Isyarat** pada baris gestur.
    - Klik **Windowing: HIDUP / MATI** untuk menunjuk atau menyembunyikan kawasan berlabel `PREP`, `ACTION #1..N`, dan `REST #1..N` serta cip lompatan cepat.
+   - Klik **Pengawal Aksi: HIDUP / MATI** untuk menyorot tetingkap `ACTION #k` bermasalah dengan jalur condong jingga/merah jambu, label `⚠ ACT #k ≈REST` / `FAULT`, penanda peta mini, dan sepanduk ringkasan.
    - Seret secara melintang untuk zum hingga resolusi 1:1 1000 Hz; tukar antara **Sampul / Tapisan (p1–p6)** dan **ADC Mentah (r1–r6)**.
 4. **Ambil Semula (Retake):** Klik **Ambil Semula** pada gestur tidak lengkap untuk mencipta sesi ulangan pantas dengan biodata peserta yang sama.
 5. **Padam Semua Sesi (dengan Tawaran Sandaran):** Klik **Padam Semua Sesi** pada sepanduk peserta. Dialog pengesahan menawarkan **Muat Turun Sandaran Peserta (.json)** dahulu sebelum pemadaman kekal.
@@ -189,13 +195,47 @@ Di `/admin/status`, klik **Sandaran / Import / Gabung**:
 
 ---
 
-## 11. Penyelesaian Masalah
+## 11. Kawalan LLM & XR melalui Pelayan MCP
+
+Aplikasi ini dilengkapi pelayan **Model Context Protocol (MCP)** terbina dengan **26 alat (tools)**, **10 sumber**, dan **2 prompt terpandu** (rujukan konfigurasi penuh dalam [MCP_GUIDE.md](MCP_GUIDE.md)):
+
+- **Streamable HTTP (untuk LLM LAN & set kepala XR):** `http://127.0.0.1:3000/api/mcp`
+  - **Localhost (`127.0.0.1` / `::1`)** berfungsi tanpa token.
+  - **Klien jauh / LAN / XR** perlu menetapkan `MCP_API_KEY` dalam `.env` dan menghantar `Authorization: Bearer <MCP_API_KEY>`.
+- **Pengangkutan `stdio` (untuk Klien LLM Desktop — Antigravity, Claude Desktop, Cursor, Gemini CLI):**
+  ```powershell
+  npm run mcp
+  ```
+- **Perkara yang boleh dilakukan oleh LLM atau pembantu XR:**
+  - **Perkakasan & Bridge:** semak kesihatan (`get_hardware_status`), imbas USB/BLE (`list_bridge_devices`), mula/henti/sambung/putus bridge, dan pilih saluran (`set_bridge_channels`).
+  - **Kawalan Sesi & Protokol:** cipta kelompok sesi berturutan (`create_session_batch`), mula/jeda/sambung/henti/mula semula/fokus/batal sesi (`control_session`, `cancel_session`), cipta/sunting protokol (`create_or_update_config`), sunting gestur & label berbilang bahasa (`create_or_update_gesture`), dan ubah tetapan (`update_app_settings`).
+  - **Audit, Laporan & Eksport:** audit kesemua 12 gestur (`audit_participant`), semak tetingkap `ACTION ≈ REST` (`get_session_signal_summary`), jana laporan kualiti Markdown/HTML (`generate_audit_report` → `exports/reports/`), eksport sesi CSV/JSON (`export_session_data` → `exports/sessions/`), dan bina arkib `.zip` WFDB PhysioNet (`export_physionet_dataset` → `exports/physionet/`).
+- **Pengawal Keselamatan:** Tindakan pemadaman (`cancel_session`, `restart`, `merge_participants`) memerlukan `confirm: true`; menukar `Gesture.name` kanonik memerlukan `confirmRenameCanonical: true`.
+
+---
+
+## 12. Kebolehcapaian & Operasi XR (WAI-ARIA / WCAG 2.2 AA)
+
+- **Papan Kekunci & Pembaca Skrin (NVDA, JAWS, VoiceOver, TalkBack):**
+  - Tekan `Tab` apabila halaman dimuatkan untuk memaparkan pautan **Langkau ke kandungan utama**.
+  - Semua modal menggunakan `<dialog>` asli (`Esc` menutup dan memulihkan fokus); semua borang mempunyai `<label>` eksplisit dan `<fieldset>/<legend>`; jadual data menyertakan `<caption>` dan `<th scope="col">`.
+  - Skrin Peserta mengumumkan kiraan detik dan peralihan fasa (`PREPARATION`, `ACTION`, `REST`) secara sopan (`polite`) serta amaran isyarat/terputus secara tegas (`assertive`) melalui pengumum berpusat (tanpa spam pemasa).
+  - Graf `<canvas>` langsung dan rakaman mempunyai `role="img"` beserta ringkasan teks bagi teknologi bantuan.
+- **Keselesaan Visual & Gerakan:** Menghormati `prefers-reduced-motion` OS dan mod Kontras Tinggi (`forced-colors: active`), di samping preset tema **Kontras Tinggi**.
+- **Pelayar Spatial XR (Quest, visionOS, Android XR, WebXR):**
+  - Aktifkan **Mod Kebolehcapaian XR & Sasaran Besar** dalam `/admin/config` (atau melalui MCP `update_app_settings`) untuk membesarkan butang/input kepada `>= 44×44 px` dengan garisan fokus jelas bagi tatapan mata, pancaran tangan, dan arahan suara Label-dalam-Nama.
+
+---
+
+## 13. Penyelesaian Masalah
 
 | Masalah | Punca & Penyelesaian |
 |---|---|
 | Bridge memaparkan **Bridge Offline** | Mulakan `emg_bridge.py` melalui Papan Pemuka (**Mula Bridge**) atau terminal (`python emg_bridge.py --transport auto`). |
 | Port terputus / sedang digunakan | Tutup Arduino Serial Monitor atau proses `emg_bridge.py` lain; pastikan kabel USB-C menyokong data. |
 | Kadar persampelan jauh dari 1000 Hz | Pastikan papan menjalankan perisian tegar `semg-device` v2 melalui USB (BLE direka pada 100 Hz). |
-| Aplikasi terasa perlahan dalam mod dev | Jalankan mod produksi (`npm run build && npm run start`) berbanding `npm run dev`. |
-| Ralat klien Prisma hilang | Jalankan `npx prisma generate`. |
+| Amaran **AKSI ≈ REHAT** muncul semasa rakaman | Kontraksi peserta terlalu lemah atau sentuhan elektrod longgar; semak `/admin/device` atau senyapkan sementara melalui **Pengawal Aksi: MATI**. |
+| `/api/mcp` jarak jauh memulangkan HTTP `401` | Tetapkan `MCP_API_KEY` dalam `.env`, mulakan semula Next.js, dan hantar `Authorization: Bearer <MCP_API_KEY>` (localhost tidak memerlukan token). |
+| Aplikasi terasa perlahan dalam mod dev | Jalankan mod produksi (`start-app.bat` atau `npm run build && npm run start`) berbanding `npm run dev`. |
+| Ralat klien Prisma hilang | Jalankan `npx prisma generate` (atau `npm run db:setup`). |
 | Skrin peserta tidak mengesan sesi aktif | Buka sesi dalam Panel Kawalan Penyelidik (`/admin/sessions/[id]`), atau masukkan ID Sesi secara manual. |

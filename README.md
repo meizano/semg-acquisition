@@ -5,6 +5,7 @@
 **Documentation (3 Languages):**
 - **Software Description:** 🇬🇧 [English](docs/SOFTWARE_DESCRIPTION.md) · 🇲🇾 [Bahasa Malaysia](docs/PENERANGAN_PERISIAN.md) · 🇮🇩 [Bahasa Indonesia](docs/DESKRIPSI_PERANGKAT_LUNAK.md)
 - **User Manual:** 🇬🇧 [English](docs/USER_MANUAL.md) · 🇲🇾 [Bahasa Malaysia](docs/MANUAL_PENGGUNA_MS.md) · 🇮🇩 [Bahasa Indonesia](docs/MANUAL_PENGGUNA.md)
+- **LLM / XR Control (MCP Server):** [docs/MCP_GUIDE.md](docs/MCP_GUIDE.md) (`http://127.0.0.1:3000/api/mcp` & `npm run mcp`)
 
 A data-acquisition system for recording labelled surface electromyography (sEMG) of
 12 finger-palm gestures, built for the research project *Machine Learning-Based sEMG

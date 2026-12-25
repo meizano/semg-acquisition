@@ -2,7 +2,7 @@
 
 🇬🇧 **English** · 🇲🇾 [Bahasa Malaysia](MANUAL_PENGGUNA_MS.md) · 🇮🇩 [Bahasa Indonesia](MANUAL_PENGGUNA.md)
 
-Software Description: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENERANGAN_PERISIAN.md](PENERANGAN_PERISIAN.md) · [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md)
+Software Description: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PENERANGAN_PERISIAN.md](PENERANGAN_PERISIAN.md) · [DESKRIPSI_PERANGKAT_LUNAK.md](DESKRIPSI_PERANGKAT_LUNAK.md) · MCP Guide: [MCP_GUIDE.md](MCP_GUIDE.md)
 
 ---
 
@@ -36,27 +36,30 @@ Software Description: [SOFTWARE_DESCRIPTION.md](SOFTWARE_DESCRIPTION.md) · [PEN
    ```powershell
    psql -U postgres -c "CREATE DATABASE emg_db;"
    ```
-2. Install web packages and create `.env` (never commit `.env`):
+2. Install web packages and copy `.env.example` to `.env` (never commit `.env`):
    ```powershell
    npm install
+   copy .env.example .env
    ```
    ```env
    DATABASE_URL="postgresql://postgres:<password>@localhost:5432/emg_db"
    JWT_SECRET="<long-random-secret>"
+   MCP_API_KEY="" # optional: only needed for remote LAN LLM / XR access to /api/mcp
    ```
-3. Push schema & generate Prisma client:
+3. Push schema, generate Prisma client, and seed defaults (default admin, active config, and all 12 gestures — strictly non-destructive):
    ```powershell
-   npx prisma db push
-   npx prisma generate
+   npm run db:setup
    ```
-   > Never run `prisma migrate reset` on a database containing recordings.
+   *(You can also inspect or apply the standalone PostgreSQL DDL directly via `psql -U postgres -d emg_db -f prisma/schema.sql`, then run `npx prisma generate` and `npm run db:seed`. Never run `prisma migrate reset` on a database containing recordings.)*
 
 4. **Start in Production Mode (Recommended — Fast, Zero Compile Lag):**
-   ```powershell
-   npm run build
-   npm run start
-   ```
-   *(For code development only, use `npm run dev`.)*
+   - **One-click Windows launcher:** double-click **`start-app.bat`** (auto-checks prerequisites, starts `emg_bridge.py` + `npm run start`, opens `/admin`; supports `--rebuild`, `--sim`, `--ble`, `--usb`, `--no-bridge`). Stop cleanly with **`stop-app.bat`**.
+   - **Manual terminal:**
+     ```powershell
+     npm run build
+     npm run start
+     ```
+     *(For code development only, use `npm run dev`.)*
 5. Open **http://localhost:3000/admin**. Default credentials on first run are `admin` / `admin123` — **change this password before collecting participant data**.
 
 ---
@@ -107,7 +110,7 @@ Before every participant session, open **Device Check** (`/admin/device`):
 
 1. **Language:** Switch between **English**, **Bahasa Malaysia**, and **Bahasa Indonesia** from the sidebar or `/admin/config`.
    - *Adding a new language:* copy `lang/en.json` to `lang/<code >.json` (for example `lang/sg.json`), edit `"lang.name"` and translated values, and reload — the new language appears automatically.
-2. **Theme & Color Mode:** Choose **Dark**, **Light**, or **System**, pick from 9 color presets (*Bio-Teal*, *Monokai Dark Soda*, *Crimson Pulse*, *Solar Amber*, etc.), and toggle **Keep Signal Plots Dark in Light Mode**. Settings save to `settings.json`.
+2. **Theme, Color Mode & XR Accessibility:** Choose **Dark**, **Light**, or **System**, pick from 9 color presets (*Bio-Teal*, *Monokai Dark Soda*, *Crimson Pulse*, *Solar Amber*, etc.), toggle **Keep Signal Plots Dark in Light Mode**, and optionally enable **XR & Large-Target Accessibility Mode** (`>= 44×44 px` hit targets & thick focus rings for XR gaze/hand-raycast and assistive devices). Settings save to `settings.json`.
 3. **Timer Protocol:** Configure `Preparation` (default `3 s`), `Action` (default `5 s`), `Rest` (default `3 s`), `Repetitions` (default `10×`), Morning/Afternoon cutoff hour, and minimum muscle rest interval. Activate one configuration.
 
 ---
@@ -143,7 +146,8 @@ Before every participant session, open **Device Check** (`/admin/device`):
 - **Restart:** Clears samples for the current gesture only and resets it to Repetition #1 (other gestures stay intact).
 - **Previous / Select Gesture:** Jump to any gesture in the participant's sequence.
 - **Cancel Session (top button):** Safely removes an unstarted or mistakenly started session while preserving all previously completed gestures.
-- **Live Monitor & End-of-Session Audit:** Watch the participant screen state in real time; when finished, review the immediate **Data Summary & Direct Completeness Audit** right below the controls.
+- **Action Signal Warning (`Action Guard: ON / OFF`):** Toggle in the Researcher Control Panel (or Participant Screen top bar; syncs live and persists in `settings.json`). While ON during recording, it calibrates the `PREPARATION`/`REST` baseline and alerts immediately in **rose** if the sensor disconnects or clips/flatlines (`NO DATA` / `SENSOR FAULT` with affected pins `A0–A5`), or in **amber** if the signal during `ACTION` looks like `REST` (`ACTION RMS < 1.25× REST baseline` after a `650 ms` reaction grace window), while tracking flagged repetition numbers.
+- **Live Monitor & End-of-Session Audit:** Watch the participant screen state in real time; when finished, review the immediate **Data Summary & Direct Completeness Audit** (including `Action ≈ Rest` / `Sensor Fault` badges) right below the controls.
 
 ---
 
@@ -154,8 +158,10 @@ Before every participant session, open **Device Check** (`/admin/device`):
    - At **1000 Hz**, 5 s × 10 reps expects **50,000 ACTION samples** (5,000/rep).
    - Legacy **200 Hz** recordings are evaluated against **10,000 samples**; **100 Hz BLE** against **5,000 samples**.
    - Each gesture displays `measured Hz / nominal Hz` and flags `>10%` rate deviations.
+   - Toggle **Action Signal Warning: ON / OFF** in the audit header to highlight gestures where recorded `ACTION` looks like `REST` (`Action ≈ Rest (ratio×)`) or where electrodes clipped/flatlined (`Sensor Fault`).
 3. **Full-Session Signal Viewer & Windowing:** Click **Signal** on any gesture row.
    - Toggle **Windowing: ON / OFF** to show or hide labeled `PREP`, `ACTION #1..N`, and `REST #1..N` shaded regions and clickable jump chips.
+   - Toggle **Action Guard: ON / OFF** to highlight flagged `ACTION #k` windows with amber/rose diagonal hatching, `⚠ ACT #k ≈REST` / `FAULT` labels, minimap markers, and a summary banner.
    - Drag horizontally across the waveform to zoom down to 1:1 1000 Hz resolution; switch between **Envelope (p1–p6)** and **Raw ADC (r1–r6)**.
 4. **Retake:** Click **Retake** on any incomplete gesture to create a single-gesture retake session with the same participant biodata.
 5. **Delete All Sessions (with Backup Offer):** Click **Delete All Sessions** on the participant banner. The confirmation dialog prominently offers **Download Participant Backup (.json)** first before confirming permanent deletion.
@@ -189,13 +195,47 @@ On `/admin/status`, click **Backup / Import / Merge**:
 
 ---
 
-## 11. Troubleshooting
+## 11. LLM & XR Control via MCP Server
+
+The application includes a built-in **Model Context Protocol (MCP)** server with **26 typed tools**, **10 resources**, and **2 guided prompts** (full config & tool reference in [MCP_GUIDE.md](MCP_GUIDE.md)):
+
+- **Streamable HTTP (for LAN LLMs & XR headsets):** `http://127.0.0.1:3000/api/mcp`
+  - **Localhost (`127.0.0.1` / `::1`)** works without a token.
+  - **Remote / LAN / XR clients** must set `MCP_API_KEY` in `.env` and send `Authorization: Bearer <MCP_API_KEY>`.
+- **`stdio` Transport (for Desktop LLM Clients — Antigravity, Claude Desktop, Cursor, Gemini CLI):**
+  ```powershell
+  npm run mcp
+  ```
+- **What an LLM or XR assistant can do:**
+  - **Hardware & Bridge:** check health (`get_hardware_status`), scan USB/BLE (`list_bridge_devices`), start/stop/connect/disconnect bridge, and mask channels (`set_bridge_channels`).
+  - **Session & Protocol Control:** create ordered session batches (`create_session_batch`), start/pause/resume/abort/restart/focus/cancel sessions (`control_session`, `cancel_session`), create/edit timing protocols (`create_or_update_config`), edit gestures & multilingual labels (`create_or_update_gesture`), and toggle settings (`update_app_settings`).
+  - **Audits, Reports & Exports:** audit all 12 gestures (`audit_participant`), inspect per-window `ACTION ≈ REST` flags (`get_session_signal_summary`), generate Markdown/HTML quality reports (`generate_audit_report` → `exports/reports/`), export session CSV/JSON (`export_session_data` → `exports/sessions/`), and build PhysioNet WFDB `.zip` archives (`export_physionet_dataset` → `exports/physionet/`).
+- **Safety Guardrails:** Destructive actions (`cancel_session`, `restart`, `merge_participants`) require explicit `confirm: true`; renaming canonical `Gesture.name` requires `confirmRenameCanonical: true`.
+
+---
+
+## 12. Accessibility & XR Operation (WAI-ARIA / WCAG 2.2 AA)
+
+- **Keyboard & Screen Readers (NVDA, JAWS, VoiceOver, TalkBack):**
+  - Press `Tab` on page load to reveal the **Skip to main content** link.
+  - All modals use native `<dialog>` (`Esc` closes and restores focus to the opener); all forms use explicit `<label>` and `<fieldset>/<legend>` semantics; all data tables include captions and `<th scope="col">`.
+  - The Participant Screen announces countdowns and phase transitions (`PREPARATION`, `ACTION`, `REST`) politely and announces `Action Signal Warning` / disconnect faults assertively via a centralized live-region announcer (without timer spam).
+  - Live and recorded `<canvas>` plots expose `role="img"` plus text summaries for assistive technologies.
+- **Visual & Motion Comfort:** Automatically honors OS `prefers-reduced-motion` and Windows High Contrast (`forced-colors: active`), plus the built-in **High-Contrast** theme preset.
+- **XR Spatial Browsers (Quest, visionOS, Android XR, WebXR):**
+  - Enable **XR & Large-Target Accessibility Mode** in `/admin/config` (or via MCP `update_app_settings`) to enlarge interactive buttons/inputs to `>= 44×44 px` with high-visibility focus rings for eye-gaze / hand-raycast selection and voice Label-in-Name commands.
+
+---
+
+## 13. Troubleshooting
 
 | Symptom | Cause & Fix |
 |---|---|
 | Bridge shows **Bridge Offline** | Start `emg_bridge.py` via Dashboard (**Start Bridge**) or terminal (`python emg_bridge.py --transport auto`). |
 | Port disconnected / busy | Close Arduino Serial Monitor or any second `emg_bridge.py` process; verify USB-C is a data cable. |
 | Sampling rate deviates from 1000 Hz | Confirm board runs `semg-device` firmware v2 (`emg_1khz`) via USB (BLE is 100 Hz by design). |
-| App feels slow in dev mode | Run production mode (`npm run build && npm run start`) instead of `npm run dev`. |
-| Missing Prisma client error | Run `npx prisma generate`. |
+| **ACTION ≈ REST** warning triggers during recording | Participant contraction was too weak or electrodes have poor contact; check `/admin/device` or mute temporarily via **Action Guard: OFF**. |
+| Remote `/api/mcp` returns HTTP `401` | Set `MCP_API_KEY` in `.env`, restart Next.js, and pass `Authorization: Bearer <MCP_API_KEY>` (localhost works without a token). |
+| App feels slow in dev mode | Run production mode (`start-app.bat` or `npm run build && npm run start`) instead of `npm run dev`. |
+| Missing Prisma client error | Run `npx prisma generate` (or `npm run db:setup`). |
 | Participant screen shows no active session | Open the session in Researcher Control Panel (`/admin/sessions/[id]`), or enter the Session ID manually. |
