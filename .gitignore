@@ -57,3 +57,6 @@ CLAUDE.md
 __pycache__/
 *.py[cod]
 
+# Generated exports & participant audit reports (contain research data)
+/exports/
+

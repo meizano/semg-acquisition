@@ -38,12 +38,12 @@ Or connect directly via Streamable HTTP if your client supports HTTP MCP URLs:
 }
 ```
 
-## Available Tools (20)
+## Available Tools (26)
 
 - **Hardware & Bridge:** `get_hardware_status`, `list_bridge_devices`, `start_stop_bridge`, `connect_bridge`, `disconnect_bridge`, `set_bridge_channels`
-- **Gestures, Config & Settings:** `list_gestures`, `list_configs`, `set_active_config`, `get_app_settings`, `update_app_settings`
+- **Gestures, Config & Settings:** `list_gestures`, `create_or_update_gesture`, `list_configs`, `set_active_config`, `create_or_update_config`, `get_app_settings`, `update_app_settings`
 - **Session Control:** `get_active_session`, `list_sessions`, `create_session_batch`, `control_session`, `cancel_session` *(requires `confirm: true`)*
-- **Audit, Signals & Docs:** `audit_participant`, `get_session_signal_summary`, `preview_physionet_export`, `merge_participants` *(supports `dryRun`, requires `confirm: true`)*, `read_documentation`
+- **Audit, Signals, Reports & Exports:** `audit_participant`, `generate_audit_report` *(Markdown/HTML saved to `exports/reports/`)*, `get_session_signal_summary`, `export_session_data` *(CSV/JSON saved to `exports/sessions/`)*, `preview_physionet_export`, `export_physionet_dataset` *(WFDB Format-16 `.zip` saved to `exports/physionet/`)*, `merge_participants` *(supports `dryRun`, requires `confirm: true`)*, `read_documentation`
 
 ## Resources & Prompts
 

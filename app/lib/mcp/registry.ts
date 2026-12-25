@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { NextRequest } from 'next/server'
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { prisma } from '@/app/lib/prisma'
@@ -14,8 +15,11 @@ import {
   discoverLanguages,
   readAppSettings,
   readGestureLabels,
+  saveGestureLabelsFor,
   writeAppSettings,
 } from '@/app/lib/i18n-server'
+import { exportToCSV, exportToJSON } from '@/app/lib/export'
+import { POST as exportPhysioNetPost } from '@/app/api/dataset/export/route'
 import { VALID_COLOR_MODES, VALID_THEMES, type ColorMode, type ThemePresetId } from '@/app/lib/theme-shared'
 import { evaluateRecordedActionQuality } from '@/app/lib/signal-quality'
 
@@ -56,6 +60,169 @@ function errorResult(message: string, details?: unknown) {
       },
     ],
   }
+}
+
+function sanitizeFilenameSlug(raw: string, fallback = 'export'): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80)
+  return cleaned || fallback
+}
+
+function ensureExportsSubdir(subdir: 'reports' | 'sessions' | 'physionet'): string {
+  const dir = path.join(process.cwd(), 'exports', subdir)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function formatAuditReportMarkdown(audit: NonNullable<Awaited<ReturnType<typeof buildParticipantAudit>>>): string {
+  const p = audit.participant
+  const nowIso = new Date().toISOString()
+  const lines: string[] = [
+    `# sEMG Participant Quality Audit Report`,
+    '',
+    `- **Generated:** ${nowIso}`,
+    `- **Participant ID:** \`${p.participantId || '-'}\``,
+    `- **Participant Name:** ${p.participantName || '-'}`,
+    `- **Age / Gender / Dominant Hand:** ${p.age ?? '-'} / ${p.gender || '-'} / ${p.dominantHand || '-'}`,
+    `- **Condition:** ${p.condition || '-'}`,
+    `- **Completed Healthy Gestures:** **${audit.summary.completedGoodGestures} / ${audit.summary.totalGestures}** (${audit.summary.recordedGestures} recorded, ${audit.summary.flaggedSignalWarnings} signal warnings)`,
+    '',
+    '## 12-Gesture Completeness & Signal Quality',
+    '',
+    '| # | Gesture | Status | Rate (Hz) | Active / Target | Completeness | ACTION / REST RMS (Ratio) | Signal Flag |',
+    '|---:|---|---|---:|---:|---:|---:|---|',
+  ]
+
+  for (const g of audit.gestures) {
+    const rate = g.measuredSampleRateHz !== null ? `${g.measuredSampleRateHz} / ${g.nominalSampleRateHz ?? 1000}` : '-'
+    const samples =
+      g.sessionId && 'activeSamples' in g && 'targetSamples' in g
+        ? `${Number(g.activeSamples).toLocaleString()} / ${Number(g.targetSamples).toLocaleString()}`
+        : '-'
+    const rmsCol =
+      'actionAvgRms' in g && g.actionAvgRms !== null
+        ? `${g.actionAvgRms} / ${g.restAvgRms ?? '-'} (${g.actionRestRatio !== null ? `${g.actionRestRatio}×` : '-'})`
+        : '-'
+    const flag =
+      g.signalWarning === 'POSSIBLY_REST'
+        ? '⚠ ACTION ≈ REST'
+        : g.signalWarning === 'SENSOR_CONTACT'
+        ? `⚠ SENSOR FAULT (${'clippedActionPct' in g ? `${g.clippedActionPct}% clip` : 'flat'})`
+        : g.signalWarning === 'NO_DATA'
+        ? '⚠ NO DATA'
+        : g.status === 'NOT_RECORDED'
+        ? 'MISSING'
+        : 'OK'
+    lines.push(
+      `| ${g.orderIndex} | ${g.gestureLabel} (\`${g.gestureName}\`) | ${g.status} | ${rate} | ${samples} | ${g.completenessPct}% | ${rmsCol} | ${flag} |`,
+    )
+  }
+
+  const retakes = audit.gestures.filter(
+    (g) => g.status !== 'completed' || g.completenessPct < 75 || g.signalWarning !== 'NONE',
+  )
+  lines.push('', '## Recommended Retake List', '')
+  if (retakes.length === 0) {
+    lines.push('All 12 gestures passed completeness (>=75%) and signal quality checks. Ready for dataset export.')
+  } else {
+    for (const r of retakes) {
+      const reasons: string[] = []
+      if (r.status === 'NOT_RECORDED') reasons.push('not recorded')
+      else if (r.status !== 'completed') reasons.push(`status=${r.status}`)
+      if (r.completenessPct < 75) reasons.push(`completeness ${r.completenessPct}% < 75%`)
+      if (r.signalWarning !== 'NONE') reasons.push(`signal warning: ${r.signalWarning}`)
+      lines.push(`- **#${r.orderIndex} ${r.gestureLabel}** (\`${r.gestureName}\`) — ${reasons.join(', ')}`)
+    }
+  }
+  lines.push('')
+  return lines.join('\n')
+}
+
+function formatAuditReportHtml(audit: NonNullable<Awaited<ReturnType<typeof buildParticipantAudit>>>): string {
+  const p = audit.participant
+  const rowsHtml = audit.gestures
+    .map((g) => {
+      const warnStyle =
+        g.signalWarning === 'POSSIBLY_REST'
+          ? 'background:#fef3c7;color:#92400e;font-weight:700;'
+          : g.signalWarning === 'SENSOR_CONTACT' || g.signalWarning === 'NO_DATA'
+          ? 'background:#ffe4e6;color:#9f1239;font-weight:700;'
+          : ''
+      const samples =
+        g.sessionId && 'activeSamples' in g && 'targetSamples' in g
+          ? `${Number(g.activeSamples).toLocaleString()} / ${Number(g.targetSamples).toLocaleString()}`
+          : '-'
+      const rms =
+        'actionAvgRms' in g && g.actionAvgRms !== null
+          ? `${g.actionAvgRms} / ${g.restAvgRms ?? '-'} (${g.actionRestRatio !== null ? `${g.actionRestRatio}×` : '-'})`
+          : '-'
+      return `<tr>
+        <td>${g.orderIndex}</td>
+        <td><strong>${escapeHtml(g.gestureLabel)}</strong><br><small>${escapeHtml(g.gestureName)}</small></td>
+        <td>${escapeHtml(g.status)}</td>
+        <td>${g.measuredSampleRateHz ?? '-'}</td>
+        <td>${escapeHtml(samples)}</td>
+        <td>${g.completenessPct}%</td>
+        <td>${escapeHtml(rms)}</td>
+        <td style="${warnStyle}">${escapeHtml(g.signalWarning === 'NONE' ? (g.status === 'NOT_RECORDED' ? 'MISSING' : 'OK') : g.signalWarning)}</td>
+      </tr>`
+    })
+    .join('\n')
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sEMG Quality Audit Report — ${escapeHtml(p.participantId || p.participantName || 'Participant')}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 1100px; margin: 2rem auto; padding: 0 1.25rem; color: #0f172a; }
+  h1 { margin-bottom: 0.25rem; }
+  .meta { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1rem; margin: 1rem 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.5rem; font-size: 0.9rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { border: 1px solid #cbd5e1; padding: 0.5rem 0.6rem; text-align: left; }
+  th { background: #0f172a; color: #ffffff; }
+  small { color: #64748b; }
+</style>
+</head>
+<body>
+  <h1>sEMG Participant Quality Audit Report</h1>
+  <p>Generated ${escapeHtml(new Date().toISOString())}</p>
+  <div class="meta">
+    <div><strong>Participant ID:</strong> ${escapeHtml(p.participantId || '-')}</div>
+    <div><strong>Name:</strong> ${escapeHtml(p.participantName || '-')}</div>
+    <div><strong>Age / Gender / Hand:</strong> ${escapeHtml(`${p.age ?? '-'} / ${p.gender || '-'} / ${p.dominantHand || '-'}`)}</div>
+    <div><strong>Healthy Completed:</strong> ${audit.summary.completedGoodGestures} / ${audit.summary.totalGestures}</div>
+    <div><strong>Signal Warnings:</strong> ${audit.summary.flaggedSignalWarnings}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">#</th>
+        <th scope="col">Gesture</th>
+        <th scope="col">Status</th>
+        <th scope="col">Measured Hz</th>
+        <th scope="col">Active / Target</th>
+        <th scope="col">Completeness</th>
+        <th scope="col">ACTION / REST RMS</th>
+        <th scope="col">Signal Flag</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+</body>
+</html>
+`
 }
 
 async function fetchBridgeJson(endpoint: string, init?: RequestInit, timeoutMs = 3000) {
@@ -597,6 +764,153 @@ export function createSemgMcpServer(): McpServer {
         prisma.sessionConfig.update({ where: { id: target.id }, data: { isActive: true } }),
       ])
       return jsonText({ ok: true, activeConfig: { ...target, isActive: true } })
+    },
+  )
+
+  server.registerTool(
+    'create_or_update_config',
+    {
+      title: 'Create or Update Protocol Configuration',
+      description:
+        'Creates a new SessionConfig or updates an existing one (prep/action/rest durations, repetitions, morning cutoff, minimum rest interval) and optionally activates it.',
+      inputSchema: {
+        configId: z.string().optional().describe('Provide to update an existing SessionConfig; omit to create new.'),
+        name: z.string().min(1).max(80).optional(),
+        preparationDuration: z.number().int().min(1).max(30).optional(),
+        actionDuration: z.number().int().min(1).max(60).optional(),
+        restDuration: z.number().int().min(1).max(30).optional(),
+        repetitionCount: z.number().int().min(1).max(100).optional(),
+        morningCutoffHour: z.number().int().min(1).max(23).optional(),
+        minRestIntervalHours: z.number().min(0.5).max(24).optional(),
+        setActive: z.boolean().optional().default(false),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      if (args.configId) {
+        const existing = await prisma.sessionConfig.findUnique({ where: { id: args.configId } })
+        if (!existing) return errorResult(`SessionConfig ${args.configId} not found`)
+        if (args.setActive) {
+          await prisma.sessionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+        }
+        const updated = await prisma.sessionConfig.update({
+          where: { id: args.configId },
+          data: {
+            ...(args.name !== undefined ? { name: args.name } : {}),
+            ...(args.preparationDuration !== undefined ? { preparationDuration: args.preparationDuration } : {}),
+            ...(args.actionDuration !== undefined ? { actionDuration: args.actionDuration } : {}),
+            ...(args.restDuration !== undefined ? { restDuration: args.restDuration } : {}),
+            ...(args.repetitionCount !== undefined ? { repetitionCount: args.repetitionCount } : {}),
+            ...(args.morningCutoffHour !== undefined ? { morningCutoffHour: args.morningCutoffHour } : {}),
+            ...(args.minRestIntervalHours !== undefined ? { minRestIntervalHours: args.minRestIntervalHours } : {}),
+            ...(args.setActive ? { isActive: true } : {}),
+          },
+        })
+        return jsonText({ ok: true, mode: 'updated', config: updated })
+      }
+
+      if (!args.name) return errorResult('name is required when creating a new SessionConfig')
+      if (args.setActive) {
+        await prisma.sessionConfig.updateMany({ where: { isActive: true }, data: { isActive: false } })
+      }
+      const created = await prisma.sessionConfig.create({
+        data: {
+          name: args.name,
+          preparationDuration: args.preparationDuration ?? 3,
+          actionDuration: args.actionDuration ?? 5,
+          restDuration: args.restDuration ?? 3,
+          repetitionCount: args.repetitionCount ?? 10,
+          morningCutoffHour: args.morningCutoffHour ?? 12,
+          minRestIntervalHours: args.minRestIntervalHours ?? 4.0,
+          isActive: Boolean(args.setActive),
+        },
+      })
+      return jsonText({ ok: true, mode: 'created', config: created })
+    },
+  )
+
+  server.registerTool(
+    'create_or_update_gesture',
+    {
+      title: 'Create or Update Gesture & Multilingual Labels',
+      description:
+        'Creates a new gesture or updates display label, description, orderIndex, and multilingual labels (en/ms/id in gesture-labels.json). Canonical Gesture.name is protected during updates unless confirmRenameCanonical=true.',
+      inputSchema: {
+        gestureId: z.string().optional().describe('Existing Gesture ID to update; omit to create a new gesture.'),
+        name: z.string().min(1).max(120).optional().describe('Canonical Gesture.name (required when creating; mapped to ML P1-P12).'),
+        label: z.string().min(1).max(120).optional().describe('Primary display label.'),
+        description: z.string().max(500).optional(),
+        orderIndex: z.number().int().min(0).max(999).optional(),
+        localizedLabels: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('Optional per-language display labels, e.g. {"en": "Index Tip", "ms": "Hujung Telunjuk", "id": "Telunjuk Atas"}.'),
+        confirmRenameCanonical: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('Must be true to rename canonical Gesture.name on an existing gesture (may affect ML P1-P12 mapping).'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      if (args.gestureId) {
+        const existing = await prisma.gesture.findUnique({ where: { id: args.gestureId } })
+        if (!existing) return errorResult(`Gesture ${args.gestureId} not found`)
+
+        if (args.name && args.name !== existing.name && !args.confirmRenameCanonical) {
+          return errorResult(
+            `Renaming canonical Gesture.name from "${existing.name}" to "${args.name}" can break ML P1-P12 class mapping. Pass confirmRenameCanonical: true if intentional, or update "label" / "localizedLabels" instead.`,
+          )
+        }
+
+        const updated = await prisma.gesture.update({
+          where: { id: args.gestureId },
+          data: {
+            ...(args.name && args.confirmRenameCanonical ? { name: args.name } : {}),
+            ...(args.label !== undefined ? { label: args.label } : {}),
+            ...(args.description !== undefined ? { description: args.description } : {}),
+            ...(args.orderIndex !== undefined ? { orderIndex: args.orderIndex } : {}),
+          },
+        })
+
+        if (args.localizedLabels) {
+          const current = readGestureLabels()[existing.name] ?? {}
+          saveGestureLabelsFor(updated.name, { ...current, ...args.localizedLabels }, existing.name)
+        } else if (updated.name !== existing.name) {
+          const current = readGestureLabels()[existing.name]
+          if (current) saveGestureLabelsFor(updated.name, current, existing.name)
+        }
+
+        return jsonText({
+          ok: true,
+          mode: 'updated',
+          gesture: updated,
+          localizedLabels: readGestureLabels()[updated.name] ?? {},
+        })
+      }
+
+      if (!args.name || !args.label) {
+        return errorResult('Both "name" (canonical) and "label" (display) are required when creating a gesture.')
+      }
+      const maxOrder = await prisma.gesture.aggregate({ _max: { orderIndex: true } })
+      const created = await prisma.gesture.create({
+        data: {
+          name: args.name,
+          label: args.label,
+          description: args.description ?? '',
+          orderIndex: args.orderIndex ?? (maxOrder._max.orderIndex ?? 0) + 1,
+        },
+      })
+      if (args.localizedLabels) {
+        saveGestureLabelsFor(created.name, args.localizedLabels)
+      }
+      return jsonText({
+        ok: true,
+        mode: 'created',
+        gesture: created,
+        localizedLabels: readGestureLabels()[created.name] ?? {},
+      })
     },
   )
 
@@ -1154,6 +1468,202 @@ export function createSemgMcpServer(): McpServer {
         uniqueParticipants: participants.size,
         exportPageUrl: '/admin/dataset',
         apiEndpoint: '/api/dataset/export?preview=1',
+      })
+    },
+  )
+
+  server.registerTool(
+    'generate_audit_report',
+    {
+      title: 'Generate Participant Quality Audit Report (Markdown / HTML)',
+      description:
+        'Generates a formatted 12-gesture completeness & signal-quality audit report (including sample rate, ACTION/REST RMS ratio, sensor flags, and retake list) in Markdown or HTML, and optionally saves it to exports/reports/.',
+      inputSchema: {
+        queryId: z.string().min(1).describe('Participant ID, participant name, or session ID.'),
+        format: z.enum(['markdown', 'html']).optional().default('markdown'),
+        saveToDisk: z.boolean().optional().default(true),
+        filename: z.string().optional().describe('Optional base filename (without extension).'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ queryId, format, saveToDisk, filename }) => {
+      const audit = await buildParticipantAudit(queryId)
+      if (!audit) return errorResult(`No sessions found for "${queryId}"`)
+
+      const content =
+        format === 'html' ? formatAuditReportHtml(audit) : formatAuditReportMarkdown(audit)
+      let savedPath: string | null = null
+      if (saveToDisk) {
+        const dir = ensureExportsSubdir('reports')
+        const stamp = new Date().toISOString().slice(0, 10)
+        const base = sanitizeFilenameSlug(
+          filename || `audit_${audit.participant.participantId || queryId}_${stamp}`,
+          'audit_report',
+        )
+        const ext = format === 'html' ? 'html' : 'md'
+        savedPath = path.join(dir, `${base}.${ext}`)
+        fs.writeFileSync(savedPath, content, 'utf-8')
+      }
+
+      return jsonText({
+        ok: true,
+        format,
+        savedPath,
+        bytes: Buffer.byteLength(content, 'utf-8'),
+        summary: audit.summary,
+        report: content,
+      })
+    },
+  )
+
+  server.registerTool(
+    'export_session_data',
+    {
+      title: 'Export Single Session to CSV or JSON File',
+      description:
+        'Exports a recorded session (all EmgRecord samples + EventLog metadata, using participant initials for privacy) to CSV or JSON under exports/sessions/.',
+      inputSchema: {
+        sessionId: z.string().min(1),
+        format: z.enum(['csv', 'json']).optional().default('csv'),
+        filename: z.string().optional().describe('Optional base filename (without extension).'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ sessionId, format, filename }) => {
+      const session = await prisma.session.findUnique({
+        where: { id: sessionId },
+        include: {
+          gesture: true,
+          config: true,
+          events: { orderBy: { timestamp: 'asc' } },
+          emgRecords: { orderBy: { sampleIndex: 'asc' } },
+        },
+      })
+      if (!session) return errorResult(`Session ${sessionId} not found`)
+
+      const exportData = {
+        sessionId: session.id,
+        participantId: session.participantId,
+        participantName: session.participantName ?? '',
+        age: session.age,
+        gender: session.gender,
+        dominantHand: session.dominantHand,
+        condition: session.condition,
+        sessionTime: session.sessionTime ?? 'PAGI',
+        gestureName: session.gesture.name,
+        gestureLabel: session.gesture.label,
+        config: {
+          preparationDuration: session.config.preparationDuration,
+          actionDuration: session.config.actionDuration,
+          restDuration: session.config.restDuration,
+          repetitionCount: session.config.repetitionCount,
+        },
+        startedAt: session.startedAt?.toISOString() ?? '',
+        completedAt: session.completedAt?.toISOString() ?? '',
+        events: session.events.map((ev) => ({
+          eventType: ev.eventType,
+          repetitionNum: ev.repetitionNum,
+          timestamp: ev.timestamp.toISOString(),
+          clientTimestamp: String(ev.clientTimestamp),
+          metadata: (ev.metadata as Record<string, unknown> | null) ?? null,
+        })),
+        emgRecords: session.emgRecords.map((r) => ({
+          sampleIndex: r.sampleIndex,
+          elapsedMs: r.elapsedMs,
+          gesture: r.gesture,
+          phase: r.phase,
+          isTransition: r.isTransition,
+          r1: r.r1,
+          r2: r.r2,
+          r3: r.r3,
+          r4: r.r4,
+          r5: r.r5,
+          r6: r.r6,
+          p1: r.p1,
+          p2: r.p2,
+          p3: r.p3,
+          p4: r.p4,
+          p5: r.p5,
+          p6: r.p6,
+          timestamp: r.createdAt.toISOString(),
+        })),
+      }
+
+      const content = format === 'json' ? exportToJSON(exportData) : exportToCSV(exportData)
+      const dir = ensureExportsSubdir('sessions')
+      const base = sanitizeFilenameSlug(
+        filename || `semg_${session.participantId || 'anon'}_${session.gesture.label}_${session.id}`,
+        `session_${session.id}`,
+      )
+      const savedPath = path.join(dir, `${base}.${format}`)
+      fs.writeFileSync(savedPath, content, 'utf-8')
+
+      const previewLines = content.split(/\r?\n/).slice(0, 6)
+      return jsonText({
+        ok: true,
+        format,
+        savedPath,
+        bytes: Buffer.byteLength(content, 'utf-8'),
+        sampleCount: session.emgRecords.length,
+        eventCount: session.events.length,
+        previewLines,
+      })
+    },
+  )
+
+  server.registerTool(
+    'export_physionet_dataset',
+    {
+      title: 'Export PhysioNet / GRABMyo WFDB Dataset (.zip)',
+      description:
+        'Builds a PhysioNet / GRABMyo-compliant WFDB Format-16 (.hea/.dat, RECORDS, de-identified subject-info.csv, SHA256SUMS.txt, readme.txt, LICENSE.txt) ZIP archive and saves it to exports/physionet/.',
+      inputSchema: {
+        participantIds: z.array(z.string()).optional().describe('Subset of participant IDs to export; omit for all eligible participants.'),
+        rateFilter: z.enum(['1000hz_only', 'all']).optional().default('1000hz_only'),
+        onlyCompleted: z.boolean().optional().default(true),
+        includeRest: z.boolean().optional().default(true),
+        dropTransitions: z.boolean().optional().default(true),
+        deidentify: z.boolean().optional().default(true),
+        includeCsvCopy: z.boolean().optional().default(false),
+        license: z.enum(['odc-by-1.0', 'cc-by-4.0', 'physionet-credentialed-1.5']).optional().default('odc-by-1.0'),
+        title: z.string().optional(),
+        author: z.string().optional(),
+        institution: z.string().optional(),
+        contactEmail: z.string().optional(),
+        ethicsApproval: z.string().optional(),
+        filename: z.string().optional().describe('Optional base filename (without .zip).'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const { filename, ...exportOpts } = args
+      const fakeReq = new NextRequest('http://127.0.0.1:3000/api/dataset/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(exportOpts),
+      })
+
+      const res = await exportPhysioNetPost(fakeReq)
+      if (!res.ok) {
+        const errText = await res.text().catch(() => `HTTP ${res.status}`)
+        return errorResult(`PhysioNet export failed (HTTP ${res.status})`, errText)
+      }
+
+      const buf = Buffer.from(await res.arrayBuffer())
+      const dir = ensureExportsSubdir('physionet')
+      const stamp = new Date().toISOString().slice(0, 10)
+      const base = sanitizeFilenameSlug(filename || `semg_physionet_wfdb_${stamp}`, 'semg_physionet_wfdb')
+      const savedPath = path.join(dir, `${base}.zip`)
+      fs.writeFileSync(savedPath, buf)
+
+      return jsonText({
+        ok: true,
+        savedPath,
+        bytes: buf.byteLength,
+        sizeMB: Math.round((buf.byteLength / (1024 * 1024)) * 100) / 100,
+        rateFilter: exportOpts.rateFilter,
+        deidentify: exportOpts.deidentify,
+        license: exportOpts.license,
       })
     },
   )
